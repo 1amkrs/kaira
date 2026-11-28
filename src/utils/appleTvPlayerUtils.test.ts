@@ -6,6 +6,7 @@ import {
   computeFloatingTimePercent,
   deduplicateSubtitleTracks,
   buildAppleTvChapters,
+  selectBestAudioTrackIndex,
 } from './appleTvPlayerUtils';
 
 test('formatAppleTvTime and formatAppleTvRemaining format elapsed and remaining times', () => {
@@ -60,4 +61,29 @@ test('buildAppleTvChapters generates evenly spaced chapters when duration is val
   const shortShow = buildAppleTvChapters(1200, true);
   assert.equal(shortShow.length, 4);
   assert.equal(shortShow[0].title, 'Cold Open');
+});
+
+test('selectBestAudioTrackIndex picks highest-fidelity playable audio track automatically', () => {
+  const tracks = [
+    { name: 'English Stereo', lang: 'en', audioCodec: 'mp4a.40.2', channels: 2, bitrate: 128000, default: true },
+    { name: 'English Audio Description', lang: 'en', audioCodec: 'mp4a.40.2', channels: 2, characteristics: 'public.accessibility.describes-video' },
+    { name: 'English 5.1 Surround', lang: 'en', audioCodec: 'ec-3', channels: 6, bitrate: 384000 },
+    { name: 'Spanish 5.1', lang: 'es', audioCodec: 'ec-3', channels: 6, bitrate: 384000 },
+  ];
+
+  // When browser supports ec-3 (e.g. Safari/Edge), picks English 5.1 Surround over Stereo and AD, without picking Spanish dub
+  assert.equal(selectBestAudioTrackIndex(tracks, 'en', () => true), 2);
+  // When browser only supports AAC (e.g. Chrome desktop without ec-3), falls back to English Stereo cleanly
+  assert.equal(
+    selectBestAudioTrackIndex(tracks, 'en', (codec) => codec.startsWith('mp4a')),
+    0
+  );
+  // Higher AAC bitrate wins within same language
+  assert.equal(
+    selectBestAudioTrackIndex([
+      { name: 'English Low', lang: 'en', audioCodec: 'mp4a.40.5', bitrate: 64000, default: true },
+      { name: 'English HQ', lang: 'en', audioCodec: 'mp4a.40.2', bitrate: 256000 },
+    ]),
+    1
+  );
 });
