@@ -94,10 +94,14 @@ test('isValidAppPageHtml blocks __next_error__ and homepage clones on non-browse
   assert.equal(isValidAppPageHtml(watchHtml, 'watch/titanic-1997'), true);
 });
 
-test('prepareServedHtml strips unused preload chunk, updates branding and OG image, and injects interactive script once', () => {
-  const raw = '<html><head><link rel="preload" as="script" href="/_next/static/chunks/3bep5nso12chb.js"/><link rel="alternate" type="application/rss+xml" href="https://fli.cx/feed.xml" title="Kaira"/><meta property="og:image" content="https://fli.cx/opengraph-image?0dea4e8bd62085e2"/><meta name="twitter:image" content="https://fli.cx/opengraph-image?0dea4e8bd62085e2"/></head><body><p>Popular on Flicx</p><p>On Flicx since 2024</p></body></html>';
+test('prepareServedHtml strips unused preload chunk and dead Next.js hydration payloads, updates branding, and injects interactive script once', () => {
+  const raw = '<html><head><link rel="preload" as="script" href="/_next/static/chunks/3bep5nso12chb.js"/><link rel="alternate" type="application/rss+xml" href="https://fli.cx/feed.xml" title="Kaira"/><meta property="og:image" content="https://fli.cx/opengraph-image?0dea4e8bd62085e2"/><meta name="twitter:image" content="https://fli.cx/opengraph-image?0dea4e8bd62085e2"/><script type="application/ld+json">{"@type":"Movie","name":"Test"}</script><script>self.__next_f.push([1,"dead"])</script><script>(globalThis["TURBOPACK"]||[]).push([])</script></head><body><p>Popular on Flicx</p><p>On Flicx since 2024</p></body></html>';
   const cleaned = prepareServedHtml(raw);
   assert.equal(cleaned.includes('3bep5nso12chb.js'), false);
+  assert.equal(cleaned.includes('__next_f'), false);
+  assert.equal(cleaned.includes('TURBOPACK'), false);
+  assert.equal(cleaned.includes('application/ld+json'), true);
+  assert.equal(cleaned.includes('rel="preconnect" href="https://s.fli.cx"'), true);
   assert.equal(cleaned.includes('fli.cx/opengraph-image'), false);
   assert.equal(cleaned.includes('fli.cx/feed.xml'), false);
   assert.equal(cleaned.match(/\/brand\/og-image\.png/g)?.length, 2);
@@ -106,4 +110,5 @@ test('prepareServedHtml strips unused preload chunk, updates branding and OG ima
   assert.equal(cleaned.includes('<script src="/flicx-interactive.js"></script>'), true);
   // Idempotent on second call
   assert.equal(prepareServedHtml(cleaned).match(/flicx-interactive\.js/g)?.length, 1);
+  assert.equal(prepareServedHtml(cleaned).match(/rel="preconnect" href="https:\/\/s\.fli\.cx"/g)?.length, 1);
 });

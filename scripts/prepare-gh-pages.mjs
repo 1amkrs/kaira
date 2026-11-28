@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { transformSync as esbuildTransformSync } from 'esbuild';
 
 const rootDir = process.cwd();
 const distDir = path.resolve(rootDir, 'dist');
@@ -16,9 +17,26 @@ function normalizeBasePath(raw) {
 const basePath = normalizeBasePath(process.env.VITE_BASE_PATH || process.env.BASE_PATH || '/');
 const apiProxyBase = String(process.env.VITE_API_PROXY_URL || process.env.KAIRA_API_PROXY_URL || '').trim().replace(/\/$/, '');
 const interactiveJsPath = path.resolve(process.cwd(), 'public', 'flicx-interactive.js');
-const interactiveJsHash = fs.existsSync(interactiveJsPath)
-  ? crypto.createHash('sha1').update(fs.readFileSync(interactiveJsPath)).digest('hex').slice(0, 8)
-  : Date.now().toString(36);
+
+function prepareMinifiedRuntimeScript() {
+  if (!fs.existsSync(interactiveJsPath)) {
+    return Date.now().toString(36);
+  }
+  const raw = fs.readFileSync(interactiveJsPath, 'utf-8');
+  let output = raw;
+  try {
+    const res = esbuildTransformSync(raw, { loader: 'js', minify: true, target: 'es2020' });
+    if (res && typeof res.code === 'string' && res.code.length > 0) {
+      output = res.code;
+    }
+  } catch (err) {
+    console.warn('[prepare-gh-pages] esbuild minify fallback:', err?.message || err);
+  }
+  fs.writeFileSync(path.join(distDir, 'flicx-interactive.js'), output, 'utf-8');
+  return crypto.createHash('sha1').update(output).digest('hex').slice(0, 8);
+}
+
+let interactiveJsHash = Date.now().toString(36);
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
@@ -78,6 +96,21 @@ function prepareStaticHtml(html, base) {
     /<link[^>]*rel=["']preload["'][^>]*href=["']\/_next\/static\/chunks\/3bep5nso12chb\.js["'][^>]*\/?>/gi,
     ''
   );
+  // Strip unused Next.js App Router hydration payloads (never executed by static runtime, ~50%+ HTML weight)
+  out = out.replace(
+    /<script\b[^>]*>(?:\s*\(?\s*(?:self\.__next_f|self\.__next_s|globalThis\["TURBOPACK"\])[\s\S]*?)<\/script>/gi,
+    ''
+  );
+  // Preconnect critical media & metadata origins immediately during HTML head parse
+  const preconnects = [
+    '<link rel="preconnect" href="https://s.fli.cx" crossorigin/>',
+    '<link rel="dns-prefetch" href="https://s.fli.cx"/>',
+    apiProxyBase ? `<link rel="preconnect" href="${apiProxyBase}" crossorigin/>` : '',
+    '<link rel="preconnect" href="https://v3-cinemeta.strem.io" crossorigin/>',
+  ].filter(Boolean).join('');
+  if (preconnects && !out.includes('rel="preconnect" href="https://s.fli.cx"')) {
+    out = out.replace('</head>', `${preconnects}</head>`);
+  }
   // Normalize visible branding copy & social preview assets
   out = out.replace(/Popular on Flicx/g, 'Popular on Kaira');
   out = out.replace(/On Flicx since/g, 'On Kaira since');
@@ -405,9 +438,13 @@ async function buildCatalogIndex() {
   };
   const serializedIndex = JSON.stringify(indexPayload);
   fs.writeFileSync(path.join(distDir, 'catalog-index.json'), serializedIndex, 'utf-8');
+  // Also emit lightweight metadata-only catalog-titles.json so watch startup never fetches 1.6MB of fallback stream lists
+  const titlesPayload = JSON.stringify({ generatedAt: indexPayload.generatedAt, titles });
+  fs.writeFileSync(path.join(distDir, 'catalog-titles.json'), titlesPayload, 'utf-8');
   const publicDir = path.resolve(rootDir, 'public');
   if (fs.existsSync(publicDir)) {
     fs.writeFileSync(path.join(publicDir, 'catalog-index.json'), serializedIndex, 'utf-8');
+    fs.writeFileSync(path.join(publicDir, 'catalog-titles.json'), titlesPayload, 'utf-8');
   }
   return { titleCount: Object.keys(titles).length, sourceCount: Object.keys(sources).length };
 }
@@ -417,6 +454,8 @@ async function run() {
     console.error('[prepare-gh-pages] dist/ directory not found. Run `npm run build` first.');
     process.exit(1);
   }
+
+  interactiveJsHash = prepareMinifiedRuntimeScript();
 
   // 1. Add .nojekyll so GitHub Pages serves _next/ static CSS & font directories
   fs.writeFileSync(path.join(distDir, '.nojekyll'), '', 'utf-8');

@@ -358,6 +358,16 @@
     return googleCastSdkPromise;
   }
 
+  let staticTitlesIndexPromise = null;
+  function fetchStaticTitlesIndex() {
+    if (!staticTitlesIndexPromise) {
+      staticTitlesIndexPromise = fetch(withBasePath('/catalog-titles.json'))
+        .then(r => (r.ok ? r.json() : null))
+        .catch(() => null);
+    }
+    return staticTitlesIndexPromise;
+  }
+
   let staticCatalogIndexPromise = null;
   function fetchStaticCatalogIndex() {
     if (!staticCatalogIndexPromise) {
@@ -499,9 +509,9 @@
       } catch {}
     }
 
-    // 2. Run catalog-index, static detail HTML, and Cinemeta CORS in parallel — return whichever resolves first
+    // 2. Run lightweight catalog-titles, static detail HTML, and Cinemeta CORS in parallel — return whichever resolves first
     const resolveFromCatalog = async () => {
-      const idx = await fetchStaticCatalogIndex();
+      const idx = await fetchStaticTitlesIndex();
       if (idx && idx.titles && idx.titles[cleanSlug] && (idx.titles[cleanSlug].imdbId || idx.titles[cleanSlug].id)) {
         return idx.titles[cleanSlug];
       }
@@ -11658,6 +11668,10 @@
         border-color: rgba(255, 255, 255, 0.24);
         transform: translateY(-1px);
       }
+      main .rail:nth-of-type(n+2) {
+        content-visibility: auto;
+        contain-intrinsic-size: auto 320px;
+      }
     `;
     document.head.appendChild(style);
   }
@@ -11937,6 +11951,10 @@
           }
         }
       } catch {}
+    }
+
+    if (meta && (meta.imdbId || meta.id)) {
+      setCachedTitleMeta(slug, meta);
     }
 
     if (seq !== dynHydrateSeq) return;
@@ -12666,15 +12684,20 @@
     try {
       const dynRoute = parseDynamicRoute(targetPath);
       const isTargetWatch = normalizeRoutePath(targetPath).startsWith('/watch/');
+      const host = String(window.location.hostname || '').toLowerCase();
+      const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1';
+      const skipStaticHtmlFetch = isTargetWatch || Boolean(!isLocalHost && dynRoute && (dynRoute.type === 'detail' || dynRoute.type === 'anime'));
       let newDoc = null;
       let hydrateDynamic = null;
 
-      try {
-        const html = await fetchPageHtml(targetPath);
-        const parser = new DOMParser();
-        newDoc = parser.parseFromString(html, 'text/html');
-      } catch (fetchErr) {
-        if (!dynRoute && !isTargetWatch) throw fetchErr;
+      if (!skipStaticHtmlFetch) {
+        try {
+          const html = await fetchPageHtml(targetPath);
+          const parser = new DOMParser();
+          newDoc = parser.parseFromString(html, 'text/html');
+        } catch (fetchErr) {
+          if (!dynRoute && !isTargetWatch) throw fetchErr;
+        }
       }
 
       if (isTargetWatch && !newDoc) {
@@ -12693,7 +12716,7 @@
 
       const currentMain = document.querySelector('main') || document.querySelector('.watch-root');
 
-      if (document.startViewTransition) {
+      if (document.startViewTransition && !isTargetWatch) {
         const transition = document.startViewTransition(() => {
           swapPageDom(newDoc, targetPath, pushState);
         });
@@ -12702,17 +12725,17 @@
           new Promise(r => setTimeout(r, 800))
         ]);
       } else {
-        if (currentMain) {
+        if (currentMain && !isTargetWatch) {
           currentMain.classList.add('page-transitioning-out');
-          await new Promise(r => setTimeout(r, 140));
+          await new Promise(r => setTimeout(r, 45));
         }
         swapPageDom(newDoc, targetPath, pushState);
         const activeMain = document.querySelector('main') || document.querySelector('.watch-root');
-        if (activeMain) {
+        if (activeMain && !isTargetWatch) {
           activeMain.classList.add('page-transitioning-in');
           setTimeout(() => {
             activeMain.classList.remove('page-transitioning-in');
-          }, 280);
+          }, 220);
         }
       }
 
@@ -13028,21 +13051,55 @@
       refreshContinueWatchingUI();
     });
 
-    document.addEventListener('mouseover', (e) => {
-      const link = e.target.closest('a[href]');
+    const prefetchRouteIfStatic = (link) => {
       if (!link) return;
       const href = link.getAttribute('href');
-      if (!href || href.startsWith('#') || href.startsWith('http') || href.startsWith('mailto:') || href.includes('/person/')) return;
+      if (!href || href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:') || href.startsWith('javascript:') || href.includes('/person/')) return;
       try {
         const url = new URL(href, window.location.origin);
-        if (url.origin === window.location.origin) {
-          const path = url.pathname + url.search;
-          if (!pageCache.has(path)) {
-            fetchPageHtml(path).catch(() => {});
-          }
+        if (url.origin !== window.location.origin) return;
+        const norm = normalizeRoutePath(url.pathname);
+        if (norm.startsWith('/watch/')) return;
+        const host = String(window.location.hostname || '').toLowerCase();
+        const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1';
+        const dyn = parseDynamicRoute(norm);
+        if (!isLocalHost && dyn && (dyn.type === 'detail' || dyn.type === 'anime')) return;
+        const path = url.pathname + url.search;
+        if (!pageCache.has(path)) {
+          fetchPageHtml(path).catch(() => {});
         }
-      } catch (err) {}
+      } catch {}
+    };
+
+    document.addEventListener('mouseover', (e) => {
+      prefetchRouteIfStatic(e.target.closest('a[href]'));
     }, { passive: true });
+
+    document.addEventListener('pointerdown', (e) => {
+      prefetchRouteIfStatic(e.target.closest('a[href]'));
+    }, { passive: true });
+  }
+
+  function warmPrimaryNavRoutes() {
+    try {
+      if (navigator.connection && (navigator.connection.saveData || navigator.connection.effectiveType === '2g')) return;
+    } catch {}
+    const candidates = ['/movies', '/tv', '/discover', '/just-added']
+      .map(p => withBasePath(p))
+      .filter(p => p !== window.location.pathname && !pageCache.has(p));
+    if (candidates.length === 0) return;
+    const runPrefetch = () => {
+      candidates.forEach((p, idx) => {
+        setTimeout(() => {
+          if (!pageCache.has(p)) fetchPageHtml(p).catch(() => {});
+        }, idx * 180);
+      });
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(runPrefetch, { timeout: 1800 });
+    } else {
+      setTimeout(runPrefetch, 900);
+    }
   }
 
   function registerPwaServiceWorker() {
@@ -13119,6 +13176,7 @@
     try { initAnimatedLogoHover(); } catch (e) { console.error('LogoHover error', e); }
     try { initBackToTopButton(); } catch (e) { console.error('BackToTop error', e); }
     try { initPageTransitions(); } catch (e) { console.error('PageTransitions error', e); }
+    try { warmPrimaryNavRoutes(); } catch {}
 
     if (typeof initialDynamicHydrate === 'function') {
       initialDynamicHydrate();

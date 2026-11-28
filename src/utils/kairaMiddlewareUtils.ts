@@ -261,6 +261,14 @@ export function prepareServedHtml(html: string): string {
   let out = html;
   // Remove unused preloaded Next.js chunk link tag that causes console warnings on every page
   out = out.replace(/<link[^>]*rel=["']preload["'][^>]*href=["']\/_next\/static\/chunks\/3bep5nso12chb\.js["'][^>]*\/?>/gi, '');
+  // Strip unused Next.js App Router hydration scripts to shrink HTML transfer and parse time
+  out = out.replace(
+    /<script\b[^>]*>(?:\s*\(?\s*(?:self\.__next_f|self\.__next_s|globalThis\["TURBOPACK"\])[\s\S]*?)<\/script>/gi,
+    ''
+  );
+  if (!out.includes('rel="preconnect" href="https://s.fli.cx"')) {
+    out = out.replace('</head>', '<link rel="preconnect" href="https://s.fli.cx" crossorigin/></head>');
+  }
   // Normalize leftover visible Flicx branding text, header logo, and social preview assets to Kaira
   out = out.replace(/<a[^>]*aria-label=["']Flicx home["'][^>]*>[\s\S]*?<\/a>/gi, KAIRA_HOME_LOGO_HTML);
   out = out.replace(/·\s*Flicx<\/title>/gi, '· Kaira</title>');
