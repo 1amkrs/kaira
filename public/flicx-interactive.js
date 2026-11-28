@@ -429,138 +429,208 @@
     return cleanYear ? `${base}-${cleanYear}` : base;
   }
 
+  const titleMetaMemCache = new Map();
+
+  function getCachedTitleMeta(slug) {
+    if (!slug) return null;
+    if (titleMetaMemCache.has(slug)) return titleMetaMemCache.get(slug);
+    try {
+      const raw = sessionStorage.getItem(`kaira:title-meta:${slug}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && (parsed.imdbId || parsed.id)) {
+          titleMetaMemCache.set(slug, parsed);
+          return parsed;
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  function setCachedTitleMeta(slug, data) {
+    if (!slug || !data || !(data.imdbId || data.id)) return data;
+    titleMetaMemCache.set(slug, data);
+    try {
+      sessionStorage.setItem(`kaira:title-meta:${slug}`, JSON.stringify(data));
+    } catch {}
+    return data;
+  }
+
+  function raceNonNull(promises) {
+    if (!Array.isArray(promises) || promises.length === 0) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      let pending = promises.length;
+      let settled = false;
+      promises.forEach((p) => {
+        Promise.resolve(p).then((val) => {
+          if (!settled && val) {
+            settled = true;
+            resolve(val);
+            return;
+          }
+          pending -= 1;
+          if (!settled && pending === 0) resolve(null);
+        }).catch(() => {
+          pending -= 1;
+          if (!settled && pending === 0) resolve(null);
+        });
+      });
+    });
+  }
+
   async function resolveTitleMeta(slug, preferredKind) {
     const cleanSlug = normalizeWatchSlug(slug);
     if (!cleanSlug) return null;
+
+    const cached = getCachedTitleMeta(cleanSlug);
+    if (cached) return cached;
+
     const kindHint = preferredKind === 'show' || preferredKind === 'tv' ? 'show' : (preferredKind === 'movie' ? 'movie' : '');
+    const host = typeof window !== 'undefined' && window.location ? String(window.location.hostname || '').toLowerCase() : '';
+    const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1';
 
-    // 1. Try local Vite backend or configured CORS API proxy first
-    try {
-      const apiPath = `/api/title?slug=${encodeURIComponent(cleanSlug)}${kindHint ? `&kind=${encodeURIComponent(kindHint)}` : ''}`;
-      const apiResult = await fetchApiJsonWithMeta(apiPath);
-      const data = apiResult && apiResult.data;
-      if (data && (data.imdbId || data.id || data.title)) return data;
-    } catch {}
-
-    // 2. Try static build-time catalog-index.json (instant on GitHub Pages)
-    const idx = await fetchStaticCatalogIndex();
-    if (idx && idx.titles && idx.titles[cleanSlug] && (idx.titles[cleanSlug].imdbId || idx.titles[cleanSlug].id)) {
-      return idx.titles[cleanSlug];
-    }
-
-    // 3. Try fetching & parsing the static detail HTML page directly
-    const tryFolders = kindHint === 'show' ? [['tv', 'show'], ['movie', 'movie']] : [['movie', 'movie'], ['tv', 'show']];
-    for (const [folder, kind] of tryFolders) {
+    // 1. On localhost Vite dev server, /api/title resolves instantaneously from local disk/cache
+    if (isLocalHost) {
       try {
-        const res = await fetch(withBasePath(`/${folder}/${encodeURIComponent(cleanSlug)}/`));
-        if (res.ok) {
-          const html = await res.text();
-          const parsed = parseDetailHtmlMetadata(html, cleanSlug, kind);
-          if (parsed && (parsed.imdbId || parsed.id)) return parsed;
-        }
+        const apiPath = `/api/title?slug=${encodeURIComponent(cleanSlug)}${kindHint ? `&kind=${encodeURIComponent(kindHint)}` : ''}`;
+        const apiResult = await fetchApiJsonWithMeta(apiPath);
+        const data = apiResult && apiResult.data;
+        if (data && (data.imdbId || data.id || data.title)) return setCachedTitleMeta(cleanSlug, data);
       } catch {}
     }
 
-    // 4. Live CORS fallback via Cinemeta Stremio API (resolves ANY movie/series IMDb ID on GitHub Pages)
-    try {
-      const yearMatch = cleanSlug.match(/-(\d{4})$/);
-      const targetYear = yearMatch ? yearMatch[1] : '';
-      const queryTitle = cleanSlug.replace(/-\d{4}$/, '').replace(/-/g, ' ').trim();
-      if (!queryTitle) return null;
+    // 2. Run catalog-index, static detail HTML, and Cinemeta CORS in parallel — return whichever resolves first
+    const resolveFromCatalog = async () => {
+      const idx = await fetchStaticCatalogIndex();
+      if (idx && idx.titles && idx.titles[cleanSlug] && (idx.titles[cleanSlug].imdbId || idx.titles[cleanSlug].id)) {
+        return idx.titles[cleanSlug];
+      }
+      return null;
+    };
 
-      // Direct IMDb ID slug support (e.g. /watch/tt33764258)
-      if (/^tt\d+$/i.test(cleanSlug)) {
-        const types = kindHint === 'show' ? ['series', 'movie'] : ['movie', 'series'];
-        for (const t of types) {
-          const r = await fetch(`https://v3-cinemeta.strem.io/meta/${t}/${encodeURIComponent(cleanSlug)}.json`).catch(() => null);
-          const d = r && r.ok ? await r.json().catch(() => null) : null;
-          if (d && d.meta && d.meta.imdb_id) {
-            const m = d.meta;
-            return {
-              slug: cleanSlug,
-              id: m.imdb_id,
-              imdbId: m.imdb_id,
-              title: m.name || cleanSlug,
-              year: String(m.releaseInfo || m.year || '').slice(0, 4),
-              kind: t === 'series' ? 'show' : 'movie',
-              poster: m.poster || '',
-              still: m.background || '',
-              logo: m.logo || '',
-              runtime: m.runtime || '',
-              description: m.description || '',
-              rating: m.imdbRating ? String(m.imdbRating) : '',
-              genres: Array.isArray(m.genres) ? m.genres : [],
-              cast: Array.isArray(m.cast) ? m.cast : [],
-              director: Array.isArray(m.director) ? m.director : [],
-              writer: Array.isArray(m.writer) ? m.writer : [],
-              awards: m.awards || '',
-              country: m.country || '',
-              videos: Array.isArray(m.videos) ? m.videos : [],
-              trailerId: m.trailers && m.trailers[0] ? m.trailers[0].source : null
-            };
+    const resolveFromDetailHtml = async () => {
+      const tryFolders = kindHint === 'show' ? [['tv', 'show']] : (kindHint === 'movie' ? [['movie', 'movie']] : [['movie', 'movie'], ['tv', 'show']]);
+      return raceNonNull(tryFolders.map(async ([folder, kind]) => {
+        try {
+          const res = await fetch(withBasePath(`/${folder}/${encodeURIComponent(cleanSlug)}/`));
+          if (res.ok) {
+            const html = await res.text();
+            const parsed = parseDetailHtmlMetadata(html, cleanSlug, kind);
+            if (parsed && (parsed.imdbId || parsed.id)) return parsed;
+          }
+        } catch {}
+        return null;
+      }));
+    };
+
+    const resolveFromCinemeta = async () => {
+      try {
+        const yearMatch = cleanSlug.match(/-(\d{4})$/);
+        const targetYear = yearMatch ? yearMatch[1] : '';
+        const queryTitle = cleanSlug.replace(/-\d{4}$/, '').replace(/-/g, ' ').trim();
+        if (!queryTitle) return null;
+
+        if (/^tt\d+$/i.test(cleanSlug)) {
+          const types = kindHint === 'show' ? ['series', 'movie'] : ['movie', 'series'];
+          const hit = await raceNonNull(types.map(async (t) => {
+            const r = await fetch(`https://v3-cinemeta.strem.io/meta/${t}/${encodeURIComponent(cleanSlug)}.json`).catch(() => null);
+            const d = r && r.ok ? await r.json().catch(() => null) : null;
+            if (d && d.meta && d.meta.imdb_id) {
+              const m = d.meta;
+              return {
+                slug: cleanSlug,
+                id: m.imdb_id,
+                imdbId: m.imdb_id,
+                title: m.name || cleanSlug,
+                year: String(m.releaseInfo || m.year || '').slice(0, 4),
+                kind: t === 'series' ? 'show' : 'movie',
+                poster: m.poster || '',
+                still: m.background || '',
+                logo: m.logo || '',
+                runtime: m.runtime || '',
+                description: m.description || '',
+                rating: m.imdbRating ? String(m.imdbRating) : '',
+                genres: Array.isArray(m.genres) ? m.genres : [],
+                cast: Array.isArray(m.cast) ? m.cast : [],
+                director: Array.isArray(m.director) ? m.director : [],
+                writer: Array.isArray(m.writer) ? m.writer : [],
+                awards: m.awards || '',
+                country: m.country || '',
+                videos: Array.isArray(m.videos) ? m.videos : [],
+                trailerId: m.trailers && m.trailers[0] ? m.trailers[0].source : null
+              };
+            }
+            return null;
+          }));
+          if (hit) return hit;
+        }
+
+        const catalogTypes = kindHint === 'show' ? ['series', 'movie'] : ['movie', 'series'];
+        const results = await Promise.all(
+          catalogTypes.map(t =>
+            fetch(`https://v3-cinemeta.strem.io/catalog/${t}/top/search=${encodeURIComponent(queryTitle)}.json`)
+              .then(r => (r.ok ? r.json() : null))
+              .then(d => ({ type: t, metas: Array.isArray(d?.metas) ? d.metas : [] }))
+              .catch(() => ({ type: t, metas: [] }))
+          )
+        );
+
+        let best = null;
+        let bestScore = -1;
+        const normQuery = queryTitle.toLowerCase();
+        for (const group of results) {
+          for (const m of group.metas) {
+            const id = m.imdb_id || m.id;
+            if (!id || !/^tt\d+$/i.test(id)) continue;
+            const name = String(m.name || '').trim();
+            const mYear = String(m.releaseInfo || m.year || '').match(/\d{4}/)?.[0] || '';
+            let score = 0;
+            if (name.toLowerCase() === normQuery) score += 100;
+            else if (name.toLowerCase().includes(normQuery)) score += 45;
+            if (targetYear && mYear === targetYear) score += 60;
+            if (group.type === catalogTypes[0]) score += 10;
+            if (score > bestScore) {
+              bestScore = score;
+              best = { meta: m, type: group.type };
+            }
           }
         }
-      }
-
-      const catalogTypes = kindHint === 'show' ? ['series', 'movie'] : ['movie', 'series'];
-      const results = await Promise.all(
-        catalogTypes.map(t =>
-          fetch(`https://v3-cinemeta.strem.io/catalog/${t}/top/search=${encodeURIComponent(queryTitle)}.json`)
-            .then(r => (r.ok ? r.json() : null))
-            .then(d => ({ type: t, metas: Array.isArray(d?.metas) ? d.metas : [] }))
-            .catch(() => ({ type: t, metas: [] }))
-        )
-      );
-
-      let best = null;
-      let bestScore = -1;
-      const normQuery = queryTitle.toLowerCase();
-      for (const group of results) {
-        for (const m of group.metas) {
-          const id = m.imdb_id || m.id;
-          if (!id || !/^tt\d+$/i.test(id)) continue;
-          const name = String(m.name || '').trim();
-          const mYear = String(m.releaseInfo || m.year || '').match(/\d{4}/)?.[0] || '';
-          let score = 0;
-          if (name.toLowerCase() === normQuery) score += 100;
-          else if (name.toLowerCase().includes(normQuery)) score += 45;
-          if (targetYear && mYear === targetYear) score += 60;
-          if (group.type === catalogTypes[0]) score += 10;
-          if (score > bestScore) {
-            bestScore = score;
-            best = { meta: m, type: group.type };
-          }
+        if (best) {
+          const m = best.meta;
+          const imdbId = m.imdb_id || m.id;
+          return {
+            slug: cleanSlug,
+            id: imdbId,
+            imdbId,
+            title: m.name || queryTitle,
+            year: String(m.releaseInfo || m.year || targetYear || '').slice(0, 4),
+            kind: best.type === 'series' ? 'show' : 'movie',
+            poster: m.poster || '',
+            still: m.background || '',
+            logo: m.logo || '',
+            runtime: m.runtime || '',
+            description: m.description || '',
+            rating: m.imdbRating ? String(m.imdbRating) : '',
+            genres: Array.isArray(m.genres) ? m.genres : [],
+            cast: Array.isArray(m.cast) ? m.cast : [],
+            director: Array.isArray(m.director) ? m.director : [],
+            writer: Array.isArray(m.writer) ? m.writer : [],
+            awards: m.awards || '',
+            country: m.country || '',
+            videos: Array.isArray(m.videos) ? m.videos : [],
+            trailerId: m.trailers && m.trailers[0] ? m.trailers[0].source : null
+          };
         }
-      }
-      if (best) {
-        const m = best.meta;
-        const imdbId = m.imdb_id || m.id;
-        return {
-          slug: cleanSlug,
-          id: imdbId,
-          imdbId,
-          title: m.name || queryTitle,
-          year: String(m.releaseInfo || m.year || targetYear || '').slice(0, 4),
-          kind: best.type === 'series' ? 'show' : 'movie',
-          poster: m.poster || '',
-          still: m.background || '',
-          logo: m.logo || '',
-          runtime: m.runtime || '',
-          description: m.description || '',
-          rating: m.imdbRating ? String(m.imdbRating) : '',
-          genres: Array.isArray(m.genres) ? m.genres : [],
-          cast: Array.isArray(m.cast) ? m.cast : [],
-          director: Array.isArray(m.director) ? m.director : [],
-          writer: Array.isArray(m.writer) ? m.writer : [],
-          awards: m.awards || '',
-          country: m.country || '',
-          videos: Array.isArray(m.videos) ? m.videos : [],
-          trailerId: m.trailers && m.trailers[0] ? m.trailers[0].source : null
-        };
-      }
-    } catch {}
+      } catch {}
+      return null;
+    };
 
-    return null;
+    const resolved = await raceNonNull([
+      resolveFromCatalog(),
+      resolveFromDetailHtml(),
+      resolveFromCinemeta()
+    ]);
+    return resolved ? setCachedTitleMeta(cleanSlug, resolved) : null;
   }
 
   function withCorsFlagIfCdn(rawUrl) {
@@ -698,7 +768,7 @@
     return [...liveOther, ...backupWithHas];
   }
 
-  async function resolveStreamSources(imdbId, isShow, seasonNum, episodeNum) {
+  function buildNormalizedServerList(hlsItems, imdbId, isShow, seasonNum, episodeNum) {
     const serverList = [];
     const seenNames = new Set();
     const pushServer = (srv) => {
@@ -709,16 +779,22 @@
       seenNames.add(key);
       serverList.push(normalized);
     };
+    for (const s of (hlsItems || [])) pushServer(s);
+    const embedFallbacks = buildEmbedFallbackServers(imdbId, isShow, seasonNum, episodeNum);
+    for (const srv of embedFallbacks) pushServer(srv);
+    return serverList;
+  }
+
+  async function resolveStreamSources(imdbId, isShow, seasonNum, episodeNum, onBackgroundRefine) {
+    let candidateHls = [];
 
     // 1. Try local Vite /api/sources proxy or configured CORS API proxy first
-    let gotLiveApi = false;
     try {
       const apiPath = `/api/sources/${encodeURIComponent(imdbId)}${isShow ? `?s=${seasonNum}&e=${episodeNum}` : ''}`;
       const apiResult = await fetchApiJsonWithMeta(apiPath);
       if (apiResult && apiResult.data) {
         const rawSources = Array.isArray(apiResult.data.sources) ? apiResult.data.sources : [];
         const isStaticHtmlResponse = apiResult.ct.includes('text/html');
-        // Prioritize dedicated/steady/has=true streams before unverified external stars
         const scoreSource = (s) => {
           if (!s || typeof s.src !== 'string') return 99;
           let sc = /^https:\/\//i.test(s.src) ? 0 : 1;
@@ -731,7 +807,6 @@
           .filter(s => s && typeof s.src === 'string')
           .sort((a, b) => scoreSource(a) - scoreSource(b));
 
-        const candidateHls = [];
         for (const s of orderedSources) {
           if (s.has === false) continue;
           const srcStr = String(s.src || '').trim();
@@ -742,7 +817,6 @@
               candidateHls.push({ ...s, src: `${apiResult.proxyBase}${srcStr}` });
               continue;
             }
-            // On static hosts without a local Node middleware, skip relative /api/s/... paths
             if (window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
               continue;
             }
@@ -750,34 +824,54 @@
           candidateHls.push(s);
         }
 
-        // Parallel preflight filter so dead 404 star HLS streams never stall the player sequentially
-        const verifiedHls = await preflightHlsCandidates(candidateHls);
-        for (const s of verifiedHls) {
-          pushServer(s);
+        if (candidateHls.length > 0) {
+          const immediatePrimary = candidateHls.filter(s => s.group === 'dedicated' || s.steady === true);
+          if (typeof onBackgroundRefine === 'function') {
+            const preflightPromise = preflightHlsCandidates(candidateHls);
+            preflightPromise.then((verifiedHls) => {
+              if (verifiedHls.length > 0) {
+                onBackgroundRefine(buildNormalizedServerList(verifiedHls, imdbId, isShow, seasonNum, episodeNum));
+              }
+            }).catch(() => {});
+
+            if (immediatePrimary.length > 0) {
+              // Start dedicated/steady stream immediately (0ms wait) while backup stars validate in background
+              const quickBackups = candidateHls.filter(s => s.group !== 'dedicated' && !s.steady).slice(0, 3);
+              return buildNormalizedServerList([...immediatePrimary, ...quickBackups], imdbId, isShow, seasonNum, episodeNum);
+            }
+
+            // No dedicated stream: wait up to 1.2s for preflight, or start immediately with top candidates while refining
+            const fastVerified = await Promise.race([
+              preflightPromise,
+              new Promise(resolve => setTimeout(() => resolve(null), 1200))
+            ]);
+            if (Array.isArray(fastVerified) && fastVerified.length > 0) {
+              return buildNormalizedServerList(fastVerified, imdbId, isShow, seasonNum, episodeNum);
+            }
+            return buildNormalizedServerList(candidateHls.slice(0, 4), imdbId, isShow, seasonNum, episodeNum);
+          }
+
+          const verifiedHls = await preflightHlsCandidates(candidateHls);
+          if (verifiedHls.length > 0) {
+            return buildNormalizedServerList(verifiedHls, imdbId, isShow, seasonNum, episodeNum);
+          }
         }
-        if (serverList.length > 0) gotLiveApi = true;
       }
     } catch {}
 
     // 2. Check build-time static catalog-index.json for cached direct HTTPS HLS streams (movies & TV episodes)
-    if (!gotLiveApi) {
-      const idx = await fetchStaticCatalogIndex();
-      const cacheKey = isShow ? `${imdbId}:${seasonNum}:${episodeNum}` : imdbId;
-      const cached = idx && idx.sources && Array.isArray(idx.sources[cacheKey]) ? idx.sources[cacheKey] : [];
-      for (const s of cached) {
-        if (s && typeof s.src === 'string' && /^https:\/\//i.test(s.src)) {
-          pushServer(s);
-        }
+    const idx = await fetchStaticCatalogIndex();
+    const cacheKey = isShow ? `${imdbId}:${seasonNum}:${episodeNum}` : imdbId;
+    const cached = idx && idx.sources && Array.isArray(idx.sources[cacheKey]) ? idx.sources[cacheKey] : [];
+    const fallbackHls = [];
+    for (const s of cached) {
+      if (s && typeof s.src === 'string' && /^https:\/\//i.test(s.src)) {
+        fallbackHls.push(s);
       }
     }
 
     // 3. Always append CORS/iframe-safe universal embed servers so GitHub Pages ALWAYS plays on PC & mobile
-    const embedFallbacks = buildEmbedFallbackServers(imdbId, isShow, seasonNum, episodeNum);
-    for (const srv of embedFallbacks) {
-      pushServer(srv);
-    }
-
-    return serverList;
+    return buildNormalizedServerList(fallbackHls, imdbId, isShow, seasonNum, episodeNum);
   }
 
   const SUBTITLE_PREF_LANG_KEY = 'kaira:subtitles:lang';
@@ -1797,11 +1891,35 @@
     }
   }
 
+  let hlsWaiters = [];
+  let hlsLoadingState = 'idle'; // 'idle' | 'loading' | 'ready'
+  let watchPreconnected = false;
+
+  function warmWatchConnections() {
+    if (watchPreconnected || typeof document === 'undefined' || !document.head) return;
+    watchPreconnected = true;
+    const origins = [getApiProxyBase(), 'https://s.fli.cx', 'https://v3-cinemeta.strem.io'].filter(Boolean);
+    origins.forEach((origin) => {
+      if (document.querySelector(`link[rel="preconnect"][href="${origin}"]`)) return;
+      const link = document.createElement('link');
+      link.rel = 'preconnect';
+      link.href = origin;
+      link.crossOrigin = 'anonymous';
+      document.head.appendChild(link);
+    });
+  }
+
   function ensureHlsLoaded(callback) {
     if (window.Hls) {
-      callback();
+      hlsLoadingState = 'ready';
+      if (typeof callback === 'function') callback();
       return;
     }
+    if (typeof callback === 'function') {
+      hlsWaiters.push(callback);
+    }
+    if (hlsLoadingState === 'loading') return;
+    hlsLoadingState = 'loading';
     let hlsScript = document.querySelector('script[src*="hls.min.js"]');
     if (!hlsScript) {
       const basePrefix = (typeof window.__KAIRA_BASE_PATH__ === 'string' && window.__KAIRA_BASE_PATH__ !== '/')
@@ -1809,10 +1927,18 @@
         : '';
       hlsScript = document.createElement('script');
       hlsScript.src = `${basePrefix}/hls.min.js`;
+      hlsScript.async = true;
       document.head.appendChild(hlsScript);
     }
-    hlsScript.addEventListener('load', () => callback(), { once: true });
-    hlsScript.addEventListener('error', () => callback(), { once: true });
+    const flushWaiters = () => {
+      hlsLoadingState = window.Hls ? 'ready' : 'idle';
+      const q = hlsWaiters.splice(0, hlsWaiters.length);
+      q.forEach((cb) => {
+        try { cb(); } catch {}
+      });
+    };
+    hlsScript.addEventListener('load', flushWaiters, { once: true });
+    hlsScript.addEventListener('error', flushWaiters, { once: true });
   }
 
   function initWatchPlayer() {
@@ -1823,6 +1949,8 @@
     }
 
     cleanupWatchPlayer();
+    warmWatchConnections();
+    ensureHlsLoaded();
     if (document.body) {
       document.body.classList.add('kaira-watching');
     }
@@ -1965,7 +2093,11 @@
           return;
         }
 
-        const serverList = await resolveStreamSources(imdbId, isShow, season, episode);
+        let activePlayerHandle = null;
+        const serverList = await resolveStreamSources(imdbId, isShow, season, episode, (refinedList) => {
+          if (sessionId !== activeWatchSessionId || !activePlayerHandle) return;
+          activePlayerHandle.updateServers(refinedList);
+        });
         if (sessionId !== activeWatchSessionId) return;
 
         if (serverList.length === 0) {
@@ -1977,7 +2109,7 @@
           return;
         }
 
-        renderPlayer(titleInfo, serverList, isShow, season, episode, imdbId, backUrl);
+        activePlayerHandle = renderPlayer(titleInfo, serverList, isShow, season, episode, imdbId, backUrl);
       } catch (err) {
         if (sessionId !== activeWatchSessionId) return;
         renderPlayerError('Playback error', 'Something went wrong while loading this stream.', withBasePath('/'));
@@ -1987,8 +2119,9 @@
     loadAndRender();
 
     // 5. Render Apple TV / tvOS Style Video Player with Cast, Real Subtitles, Info & Chapters
-    function renderPlayer(titleInfo, servers, isShow, seasonNum, episodeNum, imdbId, backUrl) {
-      if (sessionId !== activeWatchSessionId) return;
+    function renderPlayer(titleInfo, initialServers, isShow, seasonNum, episodeNum, imdbId, backUrl) {
+      let servers = Array.isArray(initialServers) ? [...initialServers] : [];
+      if (sessionId !== activeWatchSessionId) return null;
 
       const rawTitle = String(titleInfo.title || titleSlug.replace(/-\d{4}$/, '').split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')).trim();
       const yearStr = titleInfo.year ? String(titleInfo.year).trim() : '';
@@ -2104,6 +2237,21 @@
         });
       }
 
+      const SERVER_CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><polyline points="20 6 9 17 4 12"/></svg>';
+
+      function buildServerMenuItemsHtml(list, activeIdx) {
+        return (list || []).map((srv, idx) => `
+          <button type="button" class="fx-menu-item atv-pop-item" data-idx="${idx}" role="menuitemradio" aria-checked="${idx === activeIdx}">
+            <span class="atv-pop-item-label">
+              <span>${escapeHtml(srv.name)}</span>
+              ${srv.quality ? `<span class="atv-pop-meta">${escapeHtml(srv.quality)}</span>` : ''}
+              ${srv.group === 'dedicated' ? '<span class="atv-pop-meta">Dedicated</span>' : ''}
+            </span>
+            <span class="atv-pop-check" aria-hidden="true">${idx === activeIdx ? SERVER_CHECK_SVG : ''}</span>
+          </button>
+        `).join('');
+      }
+
       try {
         document.title = `Watch ${cleanTitle} · Kaira`;
       } catch {}
@@ -2217,16 +2365,7 @@
                     <div class="fx-menu fx-server-menu atv-glass-popover atv-server-popover" role="menu" aria-label="Servers" aria-hidden="true">
                       <div class="atv-pop-heading">SERVERS</div>
                       <div class="atv-pop-list">
-                        ${servers.map((srv, idx) => `
-                          <button type="button" class="fx-menu-item atv-pop-item" data-idx="${idx}" role="menuitemradio" aria-checked="${idx === currentServerIndex}">
-                            <span class="atv-pop-item-label">
-                              <span>${escapeHtml(srv.name)}</span>
-                              ${srv.quality ? `<span class="atv-pop-meta">${escapeHtml(srv.quality)}</span>` : ''}
-                              ${srv.group === 'dedicated' ? '<span class="atv-pop-meta">Dedicated</span>' : ''}
-                            </span>
-                            <span class="atv-pop-check" aria-hidden="true">${idx === currentServerIndex ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><polyline points="20 6 9 17 4 12"/></svg>' : ''}</span>
-                          </button>
-                        `).join('')}
+                        ${buildServerMenuItemsHtml(servers, currentServerIndex)}
                       </div>
                     </div>
                   </div>
@@ -3354,9 +3493,13 @@
             const hls = new window.Hls({
               startPosition: hlsStartPosition,
               autoStartLoad: false,
+              startFragPrefetch: true,
               abrEwmaDefaultEstimate: isTouchMobile ? 1000000 : 1500000,
               capLevelToPlayerSize: true,
               enableWorker: true,
+              manifestLoadingTimeOut: 6000,
+              levelLoadingTimeOut: 6000,
+              fragLoadingTimeOut: 12000,
               manifestLoadingMaxRetry: isExternalUnverified ? 1 : 2,
               levelLoadingMaxRetry: isExternalUnverified ? 1 : 2,
               fragLoadingMaxRetry: 1,
@@ -3380,6 +3523,9 @@
               if (isDestroyed || token !== activeStreamToken) return;
               clearTimeout(streamLoadTimer);
               bufferingEl.style.display = 'none';
+              if (videoEl.paused && iconPause && iconPause.style.display === 'block') {
+                attemptPlay(false);
+              }
             };
             videoEl.addEventListener('canplay', nativeCanPlayHandler, { once: true });
 
@@ -4709,17 +4855,14 @@
         }
       };
 
-      if (serverBtn && serverMenu) {
-        serverBtn.onclick = (e) => {
-          e.stopPropagation();
-          togglePopover('server');
-        };
-
+      function bindServerMenuItems() {
+        if (!serverMenu) return;
         const serverItems = serverMenu.querySelectorAll('.fx-menu-item');
         serverItems.forEach(item => {
           item.onclick = (e) => {
             e.stopPropagation();
             const idx = parseInt(item.getAttribute('data-idx'), 10);
+            if (!servers[idx]) return;
             currentServerIndex = idx;
             currentServer = servers[idx];
 
@@ -4736,16 +4879,51 @@
             attachStream(currentServer);
             closeAllPopovers();
 
-            serverItems.forEach(it => {
-              const itIdx = parseInt(it.getAttribute('data-idx'), 10);
-              it.setAttribute('aria-checked', String(itIdx === idx));
-              const chk = it.querySelector('.atv-pop-check');
-              if (chk) chk.innerHTML = itIdx === idx ? CHECK_SVG : '';
-            });
+            syncServerMenuUI(idx);
             showPlayerStatus(`Server: ${currentServer.name}`);
             wakeControls();
           };
         });
+      }
+
+      function updateServers(nextServers) {
+        if (isDestroyed || !Array.isArray(nextServers) || nextServers.length === 0) return;
+        const serverKey = (s) => (s ? `${s.name}:${s.kind || 'hls'}` : '');
+        const activeKey = serverKey(currentServer);
+        const prevTriedKeys = new Set(Array.from(triedServerIndices).map(i => serverKey(servers[i])).filter(Boolean));
+        servers = [...nextServers];
+        let matchedIdx = servers.findIndex(s => serverKey(s) === activeKey);
+        triedServerIndices.clear();
+        servers.forEach((s, idx) => {
+          if (prevTriedKeys.has(serverKey(s))) triedServerIndices.add(idx);
+        });
+        if (matchedIdx === -1) {
+          matchedIdx = 0;
+          currentServerIndex = 0;
+          currentServer = servers[0];
+          triedServerIndices.add(0);
+          if (videoEl.readyState < 2 && !isEmbedMode) {
+            attachStream(currentServer, { preserveTried: true });
+          }
+        } else {
+          currentServerIndex = matchedIdx;
+          currentServer = servers[matchedIdx];
+          triedServerIndices.add(matchedIdx);
+        }
+        const listEl = serverMenu ? serverMenu.querySelector('.atv-pop-list') : null;
+        if (listEl) {
+          listEl.innerHTML = buildServerMenuItemsHtml(servers, currentServerIndex);
+          bindServerMenuItems();
+        }
+        syncServerMenuUI(currentServerIndex);
+      }
+
+      if (serverBtn && serverMenu) {
+        serverBtn.onclick = (e) => {
+          e.stopPropagation();
+          togglePopover('server');
+        };
+        bindServerMenuItems();
       }
 
       document.addEventListener('click', onOutsideClick);
@@ -4905,6 +5083,8 @@
         document.removeEventListener('click', onOutsideClick);
         document.removeEventListener('keydown', onKeyDown);
       };
+
+      return { updateServers };
     }
   }
 
