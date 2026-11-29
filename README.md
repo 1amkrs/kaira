@@ -7,12 +7,25 @@ A fast, installable streaming web app and 10-foot TV interface featuring an Appl
 
 ---
 
+## Screenshots
+
+| Home & Hero Carousel | Discover & Filters |
+| --- | --- |
+| ![Kaira Home](docs/screenshots/home.png) | ![Kaira Discover](docs/screenshots/discover.png) |
+
+| Title Details & Metadata | Apple TV-Style 4K Player |
+| --- | --- |
+| ![Inception Details](docs/screenshots/detail.png) | ![Kaira Video Player](docs/screenshots/player.png) |
+
+---
+
 ## Features
 
-### Playback & Audio Engine
-- **Fast-Start HLS Streaming (`hls.js` + Native iOS/Safari HLS):** Connects early via `<link rel="preconnect">`, starts `hls.js` on the lightest bitrate tier with `startFragPrefetch` for rapid first-frame display, and scales up via ABR during playback.
-- **Zero-Block Dedicated Launch & Deep Preflight:** Launches dedicated/steady streams (`Kaira`) immediately while verifying external backup servers (`Vega`, `Sirius`, `Deneb`, `Polaris`, etc.) in the background across master playlists, variant playlists, and 64-byte `Range` segment probes to filter out dead or HTML-error endpoints.
-- **Universal Embed Fallbacks:** Automatically falls back to `VidLink`, `VidFast`, and `2Embed` when HLS sources are unavailable.
+### Playback, Failover & Adaptive Streaming
+- **Fast-Start HLS Engine (`hls.js` + Native iOS/Safari HLS):** Preconnects to streaming CDNs at route entry, preloads `hls.min.js` asynchronously, starts playback on the lightest variant with `startFragPrefetch` for fast first-frame startup, and automatically scales up to `1080p` / `4K` via ABR.
+- **Zero-Block Dedicated Launch & Deep Preflight:** Begins playing dedicated/steady streams (`Kaira`) immediately with `0 ms` preflight blocking while verifying backup star servers (`Vega`, `Sirius`, `Deneb`, `Polaris`, etc.) in the background across master playlists, variant playlists, and 64-byte `Range` segment probes to filter out `404`/`503` or HTML error payloads.
+- **Automatic Embed Fallbacks:** Falls back cleanly to `VidLink`, `VidFast`, and `2Embed` if HLS servers are unavailable.
+- **Keyboard, Touch & TV Gestures:** Space/K play-pause, Left/Right seek (`±10s`), double-tap left/right ripple seeking, hold-for-2× speed boost, Picture-in-Picture (`P`), fullscreen (`F`), and inline/popover volume controls.
 - **Automatic Best Audio & Web Audio Mastering:**
   - Automatically selects the highest-fidelity supported HLS audio track (`ec-3` / `ac-4` / `ac-3` / `flac` / `opus` / `mp4a.40.2`, multi-channel priority, skipping audio-description and commentary tracks) without extra manual menus.
   - Routes `<video>` through a single-shot Web Audio mastering chain (sub-rumble high-pass, warmth low-shelf, dialogue clarity peak, air shelf, dynamic compression, and brickwall peak limiter) supporting both **Full Dynamic Range** and **Reduce Loud Sounds** night compression.
@@ -39,7 +52,8 @@ Kaira X Flicx/
 ├── .github/workflows/
 │   ├── deploy.yml                     # Build & deploy static bundle to GitHub Pages
 │   └── firebase-hosting-merge.yml     # Build & deploy to Firebase Hosting (kaira-18941)
-├── docs/                              # TV OS architecture, OS build, VM, & recovery docs
+├── docs/                              # TV OS architecture, OS build, screenshots, & recovery docs
+│   └── screenshots/                   # README showcase captures (home, discover, detail, player)
 ├── electron/                          # Electron main & preload scripts (main.cjs, preload.cjs)
 ├── os/                                # Linux systemd, Cage/Wayland kiosk, & ISO/Pi build scripts
 ├── public/
