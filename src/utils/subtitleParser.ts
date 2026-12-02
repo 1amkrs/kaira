@@ -63,21 +63,22 @@ export function parseSubtitleText(raw: string): SubtitleCue[] {
       .filter(l => l.trim().length > 0);
     if (lines.length === 0) continue;
 
+    const timingIdx = lines.findIndex(line => line.includes('-->'));
+    if (timingIdx === -1) continue;
+
     const firstTrimmed = lines[0].trim();
     if (
-      /^WEBVTT\b/i.test(firstTrimmed) ||
-      /^NOTE\b/i.test(firstTrimmed) ||
-      /^STYLE\b/i.test(firstTrimmed) ||
-      /^REGION\b/i.test(firstTrimmed)
+      timingIdx === 0 &&
+      (/^WEBVTT\b/i.test(firstTrimmed) ||
+        /^NOTE\b/i.test(firstTrimmed) ||
+        /^STYLE\b/i.test(firstTrimmed) ||
+        /^REGION\b/i.test(firstTrimmed))
     ) {
       continue;
     }
 
-    const timingIdx = lines.findIndex(line => line.includes('-->'));
-    if (timingIdx === -1) continue;
-
     const timingLine = lines[timingIdx].trim();
-    const parts = timingLine.split('-->');
+    const parts = timingLine.split(/\s*-->\s*/);
     if (parts.length < 2) continue;
 
     const startRaw = parts[0].trim().split(/\s+/)[0];
@@ -172,6 +173,23 @@ export function buildEmbedFallbackServers(
       group: 'embed'
     }
   ];
+}
+
+export function resolveSubtitleTrackUrl(
+  rawSrc: string,
+  options: { usedProxy?: boolean; proxyBase?: string; isLocalHost?: boolean; contentType?: string } = {}
+): string {
+  const trimmed = String(rawSrc || '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/api/')) {
+    if (options.contentType && options.contentType.toLowerCase().includes('text/html')) return '';
+    const cleanProxy = String(options.proxyBase || '').trim().replace(/\/+$/, '');
+    if (options.usedProxy && cleanProxy) return `${cleanProxy}${trimmed}`;
+    if (options.isLocalHost) return trimmed;
+    return cleanProxy ? `${cleanProxy}${trimmed}` : '';
+  }
+  return trimmed;
 }
 
 export function filterStaticHostSources(

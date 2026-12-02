@@ -6,6 +6,7 @@ import {
   getActiveSubtitleText,
   buildEmbedFallbackServers,
   filterStaticHostSources,
+  resolveSubtitleTrackUrl,
   withBasePath
 } from './subtitleParser.ts';
 
@@ -102,4 +103,37 @@ test('withBasePath prefixes repo subpaths safely without double-prefixing', () =
   assert.equal(withBasePath('/watch/the-odyssey-2026', '/kaira/'), '/kaira/watch/the-odyssey-2026');
   assert.equal(withBasePath('/kaira/watch/the-odyssey-2026', '/kaira/'), '/kaira/watch/the-odyssey-2026');
   assert.equal(withBasePath('https://vidlink.pro/movie/tt123', '/kaira/'), 'https://vidlink.pro/movie/tt123');
+});
+
+test('resolveSubtitleTrackUrl resolves relative /api/subtitles URLs via worker proxy on static hosts', () => {
+  const proxy = 'https://kaira-api-proxy.karthiksatheesh610.workers.dev';
+  assert.equal(
+    resolveSubtitleTrackUrl('/api/subtitles/file/1952594403', { usedProxy: true, proxyBase: proxy, isLocalHost: false }),
+    `${proxy}/api/subtitles/file/1952594403`
+  );
+  assert.equal(
+    resolveSubtitleTrackUrl('/api/subtitles/file/1952594403', { usedProxy: false, isLocalHost: true }),
+    '/api/subtitles/file/1952594403'
+  );
+  assert.equal(
+    resolveSubtitleTrackUrl('/api/subtitles/file/1952594403', { usedProxy: false, isLocalHost: false }),
+    ''
+  );
+  assert.equal(
+    resolveSubtitleTrackUrl('/api/subtitles/file/1952594403', { usedProxy: true, proxyBase: proxy, contentType: 'text/html' }),
+    ''
+  );
+  assert.equal(
+    resolveSubtitleTrackUrl('https://subs5.strem.io/en/download/123', { usedProxy: true, proxyBase: proxy }),
+    'https://subs5.strem.io/en/download/123'
+  );
+});
+
+test('parseSubtitleText handles compact VTT cues without blank line after header or spaces around -->', () => {
+  const compact = 'WEBVTT\n00:00:01.000-->00:00:03.500\nFirst line';
+  const cues = parseSubtitleText(compact);
+  assert.equal(cues.length, 1);
+  assert.equal(cues[0].start, 1);
+  assert.equal(cues[0].end, 3.5);
+  assert.equal(cues[0].text, 'First line');
 });

@@ -184,11 +184,11 @@
     for (let i = 0; i < blocks.length; i++) {
       const lines = blocks[i].split('\n').map(l => l.trimEnd()).filter(l => l.trim().length > 0);
       if (lines.length === 0) continue;
-      const firstTrimmed = lines[0].trim();
-      if (/^(WEBVTT|NOTE|STYLE|REGION)\b/i.test(firstTrimmed)) continue;
       const timingIdx = lines.findIndex(line => line.includes('-->'));
+      const firstTrimmed = lines[0].trim();
       if (timingIdx === -1) continue;
-      const parts = lines[timingIdx].trim().split('-->');
+      if (timingIdx === 0 && /^(WEBVTT|NOTE|STYLE|REGION)\b/i.test(firstTrimmed)) continue;
+      const parts = lines[timingIdx].trim().split(/\s*-->\s*/);
       if (parts.length < 2) continue;
       const start = parseSubtitleTimestamp(parts[0].trim().split(/\s+/)[0]);
       const end = parseSubtitleTimestamp(parts[1].trim().split(/\s+/)[0]);
@@ -991,15 +991,35 @@
     }
   }
 
+  function resolveSubtitleTrackUrl(rawSrc, apiMeta) {
+    const trimmed = String(rawSrc || '').trim();
+    if (!trimmed) return '';
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    if (trimmed.startsWith('/api/')) {
+      if (apiMeta && apiMeta.ct && apiMeta.ct.includes('text/html')) return '';
+      if (apiMeta && apiMeta.usedProxy && apiMeta.proxyBase) {
+        return `${apiMeta.proxyBase}${trimmed}`;
+      }
+      const host = typeof window !== 'undefined' && window.location ? String(window.location.hostname || '').toLowerCase() : '';
+      const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1';
+      if (isLocalHost) return trimmed;
+      const proxyBase = getApiProxyBase();
+      return proxyBase ? `${proxyBase}${trimmed}` : '';
+    }
+    return trimmed;
+  }
+
   async function resolveSubtitlesForImdb(imdbId, isShow, seasonNum, episodeNum, fallbackTitle) {
     const collected = [];
-    const pushTracks = (list, defaultSource) => {
+    const pushTracks = (list, defaultSource, apiMeta) => {
       if (!Array.isArray(list)) return;
       for (const item of list) {
         if (!item || !item.src || !item.language) continue;
+        const resolvedSrc = apiMeta ? resolveSubtitleTrackUrl(item.src, apiMeta) : String(item.src).trim();
+        if (!resolvedSrc) continue;
         collected.push({
           language: normalizeSubLangCode(item.language) || String(item.language).trim(),
-          src: String(item.src).trim(),
+          src: resolvedSrc,
           sdh: Boolean(item.sdh),
           source: item.source || defaultSource || 'OpenSubtitles',
           downloads: Number(item.downloads) || 0
@@ -1009,20 +1029,9 @@
 
     const hasValidImdb = /^tt\d+$/i.test(String(imdbId || '').trim());
 
-    // 1. Local Vite / server /api/subtitles endpoint or configured CORS API proxy
+    // 1, 2 & 3. Run /api/subtitles + OpenSubtitles v3 + OpenSubtitles REST concurrently
     if (hasValidImdb) {
-      try {
-        const subPath = `/api/subtitles/${encodeURIComponent(imdbId)}${isShow ? `?s=${seasonNum}&e=${episodeNum}` : ''}`;
-        const subResult = await fetchApiJsonWithMeta(subPath);
-        const data = subResult && subResult.data;
-        if (data && Array.isArray(data.tracks) && data.tracks.length > 0) {
-          pushTracks(data.tracks, 'Kaira');
-        }
-      } catch {}
-    }
-
-    // 2 & 3. Parallel CORS-wildcard OpenSubtitles sources (Stremio v3 catalog + OpenSubtitles REST IMDb/Episode)
-    if (hasValidImdb) {
+      const subPath = `/api/subtitles/${encodeURIComponent(imdbId)}${isShow ? `?s=${seasonNum}&e=${episodeNum}` : ''}`;
       const osV3Url = isShow
         ? `https://opensubtitles-v3.strem.io/subtitles/series/${encodeURIComponent(imdbId)}:${seasonNum}:${episodeNum}.json`
         : `https://opensubtitles-v3.strem.io/subtitles/movie/${encodeURIComponent(imdbId)}.json`;
@@ -1033,8 +1042,11 @@
         episode: episodeNum
       });
 
-      const [v3Tracks, restTracks] = await Promise.all([
-        fetch(osV3Url)
+      const subTimeout = () => (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(4500) : undefined);
+
+      const [kairaResult, v3Tracks, restTracks] = await Promise.all([
+        fetchApiJsonWithMeta(subPath).catch(() => null),
+        fetch(osV3Url, { signal: subTimeout() })
           .then(async (res) => {
             if (!res.ok) return [];
             const data = await res.json().catch(() => null);
@@ -1050,7 +1062,7 @@
           })
           .catch(() => []),
         osRestUrl
-          ? fetch(osRestUrl)
+          ? fetch(osRestUrl, { signal: subTimeout() })
               .then(async (res) => {
                 if (!res.ok) return [];
                 const ct = (res.headers.get('content-type') || '').toLowerCase();
@@ -1062,6 +1074,9 @@
           : Promise.resolve([])
       ]);
 
+      if (kairaResult && kairaResult.data && Array.isArray(kairaResult.data.tracks) && kairaResult.data.tracks.length > 0) {
+        pushTracks(kairaResult.data.tracks, 'Kaira', kairaResult);
+      }
       // Prioritize popularity-ranked REST releases alongside v3 tracks for multi-candidate failover
       pushTracks(restTracks, 'OpenSubtitles');
       pushTracks(v3Tracks, 'OpenSubtitles');
@@ -2198,6 +2213,7 @@
           const isSdh = Boolean(t.sdh);
           const key = lang.toLowerCase() === 'en' ? `en:${isSdh ? 'cc' : 'std'}` : lang.toLowerCase();
           const cleanSrc = String(t.src).trim();
+          const srcProvider = t.source || 'OpenSubtitles';
           const existing = byKey.get(key);
           if (!existing) {
             byKey.set(key, {
@@ -2206,11 +2222,17 @@
               label: formatSubLabel(lang, lang.toLowerCase() === 'en' ? isSdh : false),
               src: cleanSrc,
               candidates: [cleanSrc],
+              providerCounts: { [srcProvider]: 1 },
               sdh: isSdh,
-              source: t.source || 'OpenSubtitles'
+              source: srcProvider
             });
-          } else if (existing.candidates.length < 3 && !existing.candidates.includes(cleanSrc)) {
-            existing.candidates.push(cleanSrc);
+          } else if (existing.candidates.length < 5 && !existing.candidates.includes(cleanSrc)) {
+            const pCount = existing.providerCounts[srcProvider] || 0;
+            // Cap each provider at 3 slots so secondary OpenSubtitles mirrors stay available as backups
+            if (pCount < 3) {
+              existing.candidates.push(cleanSrc);
+              existing.providerCounts[srcProvider] = pCount + 1;
+            }
           }
         }
         const sorted = Array.from(byKey.values()).sort((a, b) => {
@@ -2853,6 +2875,7 @@
       let selectedSubtitleId = 'off';
       let activeSubtitleCues = [];
       let subtitleFetchToken = 0;
+      let subtitlesResolved = false;
       let isEmbedMode = false;
       let renderedChaptersDuration = 0;
 
@@ -3031,7 +3054,7 @@
         if (candidates.length === 0) {
           activeSubtitleCues = [];
           renderActiveSubtitleCue();
-          showPlayerStatus('No subtitle track available');
+          showPlayerStatus(option.id === 'auto' && !subtitlesResolved ? 'Loading Auto subtitles…' : 'No subtitle track available');
           renderSubtitleMenu();
           return;
         }
@@ -3042,9 +3065,12 @@
         let loadedCues = null;
         for (const candidateUrl of candidates) {
           try {
-            const res = await fetch(candidateUrl);
+            const sig = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(5000) : undefined;
+            const res = await fetch(candidateUrl, { signal: sig });
             if (isDestroyed || reqToken !== subtitleFetchToken) return;
             if (!res.ok) continue;
+            const subCt = (res.headers.get('content-type') || '').toLowerCase();
+            if (subCt.includes('text/html') || subCt.includes('application/json')) continue;
             const rawText = await res.text();
             if (isDestroyed || reqToken !== subtitleFetchToken) return;
             const cues = parseSubtitleText(rawText);
@@ -3201,6 +3227,7 @@
       (async function loadSubtitles() {
         try {
           const tracks = await resolveSubtitlesForImdb(imdbId, isShow, seasonNum, episodeNum, cleanTitle);
+          subtitlesResolved = true;
           if (isDestroyed) return;
           if (Array.isArray(tracks) && tracks.length > 0) {
             mergeExternalSubtitleTracks(tracks);
@@ -3232,6 +3259,7 @@
           }
           renderSubtitleMenu();
         } catch {
+          subtitlesResolved = true;
           if (!isDestroyed) renderSubtitleMenu();
         }
       })();
