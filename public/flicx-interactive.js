@@ -220,15 +220,15 @@
     const enc = encodeURIComponent(cleanImdb);
     if (isShow) {
       return [
-        { name: 'VidLink', kind: 'embed', src: `https://vidlink.pro/tv/${enc}/${s}/${e}`, quality: 'HD', group: 'embed' },
         { name: 'VidFast', kind: 'embed', src: `https://vidfast.pro/tv/${enc}/${s}/${e}`, quality: 'HD', group: 'embed' },
-        { name: '2Embed', kind: 'embed', src: `https://www.2embed.cc/embedtv/${enc}?s=${s}&e=${e}`, quality: 'HD', group: 'embed' }
+        { name: '2Embed', kind: 'embed', src: `https://www.2embed.cc/embedtv/${enc}?s=${s}&e=${e}`, quality: 'HD', group: 'embed' },
+        { name: 'VidLink', kind: 'embed', src: `https://vidlink.pro/tv/${enc}/${s}/${e}`, quality: 'HD', group: 'embed' }
       ];
     }
     return [
-      { name: 'VidLink', kind: 'embed', src: `https://vidlink.pro/movie/${enc}`, quality: 'HD', group: 'embed' },
       { name: 'VidFast', kind: 'embed', src: `https://vidfast.pro/movie/${enc}`, quality: 'HD', group: 'embed' },
-      { name: '2Embed', kind: 'embed', src: `https://www.2embed.cc/embed/${enc}`, quality: 'HD', group: 'embed' }
+      { name: '2Embed', kind: 'embed', src: `https://www.2embed.cc/embed/${enc}`, quality: 'HD', group: 'embed' },
+      { name: 'VidLink', kind: 'embed', src: `https://vidlink.pro/movie/${enc}`, quality: 'HD', group: 'embed' }
     ];
   }
 
@@ -3657,22 +3657,28 @@
 
         // Stall guard: fail fast if playlist doesn't resolve, give verified/dedicated streams time to finish segment 1 once variant loads
         const isFastFailUnverified = source.group === 'external' && !source.steady && !source.verifiedLive;
-        const stallTimeoutMs = isFastFailUnverified ? 5500 : 12000;
-        streamLoadTimer = setTimeout(() => {
-          if (isDestroyed || token !== activeStreamToken) return;
-          if (videoEl.readyState < 2) {
-            fallbackToNextServer('Server timed out — switching…');
-          }
-        }, stallTimeoutMs);
+        const stallTimeoutMs = isFastFailUnverified ? 5500 : (isAppleMobile ? 18000 : 12000);
+        const armStallTimer = (ms) => {
+          clearTimeout(streamLoadTimer);
+          streamLoadTimer = setTimeout(() => {
+            if (isDestroyed || token !== activeStreamToken) return;
+            if (videoEl.readyState < 2) {
+              fallbackToNextServer('Server timed out — switching…');
+            }
+          }, ms);
+        };
+        armStallTimer(stallTimeoutMs);
 
         const canPlayNativeHls = Boolean(
           videoEl.canPlayType('application/vnd.apple.mpegurl') ||
           videoEl.canPlayType('application/x-mpegURL')
         );
+        let triedNativeHlsFallback = false;
 
         function attachNativeHls(retryWithoutCors) {
           if (isDestroyed || token !== activeStreamToken || !videoEl.isConnected) return;
           clearNativeStreamListeners();
+          armStallTimer(isFastFailUnverified ? 7000 : 18000);
           if (retryWithoutCors) {
             videoEl.removeAttribute('crossorigin');
           } else {
@@ -3723,12 +3729,6 @@
           const nativeUrl = withCorsFlagIfCdn(streamUrl);
           videoEl.src = nativeUrl;
           videoEl.load();
-        }
-
-        // On iPhone/iPad Safari, Apple's native HLS engine is far more reliable and supports AirPlay/hardware decode
-        if (isAppleMobile && canPlayNativeHls) {
-          attachNativeHls(false);
-          return;
         }
 
         ensureHlsLoaded(() => {
@@ -3859,11 +3859,18 @@
                 hls.recoverMediaError();
                 return;
               }
+              if (isAppleMobile && canPlayNativeHls && !triedNativeHlsFallback && videoEl.readyState < 2) {
+                triedNativeHlsFallback = true;
+                try { hls.destroy(); } catch {}
+                if (currentHls === hls) currentHls = null;
+                attachNativeHls(true);
+                return;
+              }
               clearTimeout(streamLoadTimer);
               fallbackToNextServer('Server error — switching…');
             });
           } else if (canPlayNativeHls) {
-            attachNativeHls(false);
+            attachNativeHls(isAppleMobile);
           } else {
             clearTimeout(streamLoadTimer);
             bufferingEl.style.display = 'none';
@@ -9908,6 +9915,9 @@
       .atv-top-circle {
         width: 40px;
         height: 40px;
+        padding: 0;
+        line-height: 1;
+        flex-shrink: 0;
         border-radius: 50%;
         border: 1px solid rgba(255, 255, 255, 0.14);
         background: rgba(24, 24, 28, 0.48);
@@ -11135,7 +11145,8 @@
         display: none;
       }
       .fx-player.atv-mode-embed .atv-top-cast-btn {
-        display: inline-flex;
+        display: grid;
+        place-items: center;
       }
       .atv-cast-banner {
         position: absolute;

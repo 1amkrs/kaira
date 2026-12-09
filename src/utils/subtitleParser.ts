@@ -127,13 +127,6 @@ export function buildEmbedFallbackServers(
   if (isShow) {
     return [
       {
-        name: 'VidLink',
-        kind: 'embed',
-        src: `https://vidlink.pro/tv/${enc}/${s}/${e}`,
-        quality: 'HD',
-        group: 'embed'
-      },
-      {
         name: 'VidFast',
         kind: 'embed',
         src: `https://vidfast.pro/tv/${enc}/${s}/${e}`,
@@ -146,18 +139,18 @@ export function buildEmbedFallbackServers(
         src: `https://www.2embed.cc/embedtv/${enc}?s=${s}&e=${e}`,
         quality: 'HD',
         group: 'embed'
+      },
+      {
+        name: 'VidLink',
+        kind: 'embed',
+        src: `https://vidlink.pro/tv/${enc}/${s}/${e}`,
+        quality: 'HD',
+        group: 'embed'
       }
     ];
   }
 
   return [
-    {
-      name: 'VidLink',
-      kind: 'embed',
-      src: `https://vidlink.pro/movie/${enc}`,
-      quality: 'HD',
-      group: 'embed'
-    },
     {
       name: 'VidFast',
       kind: 'embed',
@@ -169,6 +162,13 @@ export function buildEmbedFallbackServers(
       name: '2Embed',
       kind: 'embed',
       src: `https://www.2embed.cc/embed/${enc}`,
+      quality: 'HD',
+      group: 'embed'
+    },
+    {
+      name: 'VidLink',
+      kind: 'embed',
+      src: `https://vidlink.pro/movie/${enc}`,
       quality: 'HD',
       group: 'embed'
     }

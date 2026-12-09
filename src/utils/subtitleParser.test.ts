@@ -69,18 +69,18 @@ Line two
 test('buildEmbedFallbackServers builds IMDb-native movie and TV embed URLs cleanly', () => {
   const movieServers = buildEmbedFallbackServers('tt33764258', false);
   assert.equal(movieServers.length, 3);
-  assert.deepEqual(movieServers.map(s => s.name), ['VidLink', 'VidFast', '2Embed']);
+  assert.deepEqual(movieServers.map(s => s.name), ['VidFast', '2Embed', 'VidLink']);
   assert.ok(movieServers.every(s => s.kind === 'embed'));
-  assert.equal(movieServers[0].src, 'https://vidlink.pro/movie/tt33764258');
-  assert.equal(movieServers[1].src, 'https://vidfast.pro/movie/tt33764258');
-  assert.equal(movieServers[2].src, 'https://www.2embed.cc/embed/tt33764258');
+  assert.equal(movieServers[0].src, 'https://vidfast.pro/movie/tt33764258');
+  assert.equal(movieServers[1].src, 'https://www.2embed.cc/embed/tt33764258');
+  assert.equal(movieServers[2].src, 'https://vidlink.pro/movie/tt33764258');
 
   const tvServers = buildEmbedFallbackServers('tt7631058', true, 2, 4);
   assert.equal(tvServers.length, 3);
-  assert.deepEqual(tvServers.map(s => s.name), ['VidLink', 'VidFast', '2Embed']);
-  assert.equal(tvServers[0].src, 'https://vidlink.pro/tv/tt7631058/2/4');
-  assert.equal(tvServers[1].src, 'https://vidfast.pro/tv/tt7631058/2/4');
-  assert.equal(tvServers[2].src, 'https://www.2embed.cc/embedtv/tt7631058?s=2&e=4');
+  assert.deepEqual(tvServers.map(s => s.name), ['VidFast', '2Embed', 'VidLink']);
+  assert.equal(tvServers[0].src, 'https://vidfast.pro/tv/tt7631058/2/4');
+  assert.equal(tvServers[1].src, 'https://www.2embed.cc/embedtv/tt7631058?s=2&e=4');
+  assert.equal(tvServers[2].src, 'https://vidlink.pro/tv/tt7631058/2/4');
 
   assert.deepEqual(buildEmbedFallbackServers('invalid', false), []);
 });
