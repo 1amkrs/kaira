@@ -49,15 +49,23 @@
 
   function getApiProxyBase() {
     let raw = '';
-    if (typeof window.__KAIRA_API_PROXY__ === 'string' && window.__KAIRA_API_PROXY__.trim()) {
+    try {
+      raw = (localStorage.getItem('kaira:api-proxy') || '').trim();
+    } catch {}
+    if (!raw && typeof window.__KAIRA_API_PROXY__ === 'string' && window.__KAIRA_API_PROXY__.trim()) {
       raw = window.__KAIRA_API_PROXY__.trim();
-    } else {
-      try {
-        raw = (localStorage.getItem('kaira:api-proxy') || '').trim();
-      } catch {}
     }
     if (!raw || !/^https?:\/\//i.test(raw)) return '';
     return raw.replace(/\/+$/, '');
+  }
+
+  function hasCustomUserApiProxy() {
+    try {
+      const custom = (localStorage.getItem('kaira:api-proxy') || '').trim();
+      return /^https?:\/\//i.test(custom);
+    } catch {
+      return false;
+    }
   }
 
   async function fetchApiJsonWithMeta(apiPath) {
@@ -696,7 +704,10 @@
   async function preflightHlsCandidates(hlsServers) {
     if (!Array.isArray(hlsServers) || hlsServers.length === 0) return [];
     const checks = await Promise.all(hlsServers.map(async (srv) => {
-      if (!srv || !srv.src) return { srv, alive: false, verifiedLive: false };
+      if (!srv || !srv.src || srv.kind === 'embed') return { srv, alive: false, verifiedLive: false };
+      if (srv.kind === 'mp4') {
+        return { srv: { ...srv, verifiedLive: true }, alive: true, verifiedLive: true };
+      }
       const isDedicatedOrSteady = srv.group === 'dedicated' || srv.steady === true;
       const rawUrl = String(srv.src).trim();
       const masterUrl = withCorsFlagIfCdn(rawUrl);
@@ -795,14 +806,180 @@
     return serverList;
   }
 
-  async function resolveStreamSources(imdbId, isShow, seasonNum, episodeNum, onBackgroundRefine) {
-    let candidateHls = [];
+  // --- Stremio / Debrid Addon Client (Nuvio-style multi-addon web resolver) ---
+  const KAIRA_ADDONS_KEY = 'kaira:stremio:addons:v1';
+  const KAIRA_STREAM_PRIORITY_KEY = 'kaira:stream:priority';
 
-    // 1. Try local Vite /api/sources proxy or configured CORS API proxy first
+  function getStreamPriorityMode() {
+    try {
+      const v = localStorage.getItem(KAIRA_STREAM_PRIORITY_KEY);
+      return v === 'embeds-first' ? 'embeds-first' : 'auto';
+    } catch {
+      return 'auto';
+    }
+  }
+
+  function setStreamPriorityMode(mode) {
+    const clean = mode === 'embeds-first' ? 'embeds-first' : 'auto';
+    try { localStorage.setItem(KAIRA_STREAM_PRIORITY_KEY, clean); } catch {}
+    return clean;
+  }
+
+  function normalizeStremioManifestUrl(input) {
+    const trimmed = String(input || '').trim();
+    if (!trimmed) throw new Error('Enter a Stremio addon manifest URL');
+    let candidate = trimmed;
+    if (/^stremio:\/\//i.test(candidate)) {
+      candidate = candidate.replace(/^stremio:\/\//i, 'https://');
+    } else if (!/^https?:\/\//i.test(candidate)) {
+      candidate = `https://${candidate}`;
+    }
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Addon URL must use https://, http://, or stremio://');
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    parsed.pathname = /\/manifest\.json$/i.test(cleanPath) ? cleanPath : `${cleanPath}/manifest.json`;
+    return parsed.toString();
+  }
+
+  function getInstalledStremioAddons() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(KAIRA_ADDONS_KEY) || '[]');
+      if (!Array.isArray(raw)) return [];
+      return raw.filter(a => a && typeof a.manifestUrl === 'string' && a.manifestUrl);
+    } catch {
+      return [];
+    }
+  }
+
+  function saveInstalledStremioAddons(list) {
+    const clean = Array.isArray(list) ? list : [];
+    try { localStorage.setItem(KAIRA_ADDONS_KEY, JSON.stringify(clean)); } catch {}
+    return clean;
+  }
+
+  async function installStremioAddon(rawInput) {
+    const manifestUrl = normalizeStremioManifestUrl(rawInput);
+    const res = await fetch(manifestUrl);
+    if (!res.ok) throw new Error(`Addon returned HTTP ${res.status}`);
+    const manifest = await res.json();
+    if (!manifest || typeof manifest.name !== 'string') {
+      throw new Error('Invalid Stremio manifest.json');
+    }
+    const baseEndpoint = manifestUrl.replace(/\/manifest\.json(?:\?.*)?$/i, '');
+    const record = {
+      id: String(manifest.id || manifestUrl),
+      name: manifest.name.trim(),
+      version: String(manifest.version || '1.0.0'),
+      manifestUrl,
+      baseEndpoint,
+      enabled: true,
+      resources: Array.isArray(manifest.resources)
+        ? manifest.resources.map(r => (typeof r === 'string' ? r : r?.name)).filter(Boolean)
+        : ['stream'],
+    };
+    const existing = getInstalledStremioAddons().filter(a => a.manifestUrl !== manifestUrl);
+    existing.unshift(record);
+    saveInstalledStremioAddons(existing);
+    return record;
+  }
+
+  function removeStremioAddon(manifestUrl) {
+    const next = getInstalledStremioAddons().filter(a => a.manifestUrl !== manifestUrl);
+    return saveInstalledStremioAddons(next);
+  }
+
+  function classifyAddonStreamCandidate(rawStream, addonName) {
+    if (!rawStream || typeof rawStream !== 'object') return null;
+    const rawUrl = String(rawStream.url || rawStream.externalUrl || '').trim();
+    if (!/^https?:\/\//i.test(rawUrl)) return null;
+    if (/\.mkv(?:$|\?)/i.test(rawUrl) && !/transcode|audio=aac/i.test(rawUrl)) return null;
+
+    const labelText = [rawStream.name, rawStream.title, rawStream.description].filter(Boolean).join(' ');
+    const isEmbed = /(^|\.)(vidfast|vidlink|vidsrc|2embed|multiembed|autoembed|embedsu|smashy|videasy)\./i.test(rawUrl);
+    const isHls = /\.m3u8(?:$|\?)/i.test(rawUrl) || /hls|m3u8/i.test(labelText);
+    const qualityMatch = labelText.match(/\b(2160p|4K|1080p|720p|480p)\b/i);
+    const quality = qualityMatch ? qualityMatch[1].toUpperCase() : (isHls ? 'HLS' : 'HD');
+    const isDebrid = /real-?debrid|torbox|alldebrid|premiumize|\[rd\+?\]|\[tb\+?\]|\[ad\+?\]|⚡/i.test(labelText) ||
+      /(rdeb\.io|torbox\.app|alldebrid\.com|premiumize\.me)/i.test(rawUrl);
+
+    let score = isEmbed ? 40 : (isDebrid ? 0 : 10);
+    if (/2160p|4k/i.test(quality)) score -= 3;
+    else if (/1080p/i.test(quality)) score -= 2;
+    if (isHls) score -= 1;
+
+    return {
+      name: `${addonName}${isDebrid ? ' ⚡' : ''}`,
+      kind: isEmbed ? 'embed' : (isHls ? 'hls' : 'mp4'),
+      src: rawUrl,
+      quality,
+      group: isEmbed ? 'embed' : (isDebrid ? 'dedicated' : 'external'),
+      steady: isDebrid,
+      verifiedLive: isDebrid,
+      _addonScore: score,
+    };
+  }
+
+  async function fetchStremioAddonStreams(imdbId, isShow, seasonNum, episodeNum) {
+    const cleanImdb = String(imdbId || '').trim();
+    if (!cleanImdb) return [];
+    const addons = getInstalledStremioAddons().filter(a => a.enabled !== false && (!a.resources || a.resources.includes('stream')));
+    if (addons.length === 0) return [];
+
+    const mediaType = isShow ? 'series' : 'movie';
+    const mediaKey = isShow ? `${cleanImdb}:${Math.max(1, Number(seasonNum) || 1)}:${Math.max(1, Number(episodeNum) || 1)}` : cleanImdb;
+
+    const results = await Promise.all(addons.map(async (addon) => {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 4500) : null;
+      try {
+        const endpoint = `${addon.baseEndpoint}/stream/${mediaType}/${encodeURIComponent(mediaKey)}.json`;
+        const res = await fetch(endpoint, { signal: ctrl ? ctrl.signal : undefined });
+        if (timer) clearTimeout(timer);
+        if (!res.ok) return [];
+        const payload = await res.json();
+        const streams = Array.isArray(payload?.streams) ? payload.streams : [];
+        return streams.map(s => classifyAddonStreamCandidate(s, addon.name || 'Addon')).filter(Boolean);
+      } catch {
+        if (timer) clearTimeout(timer);
+        return [];
+      }
+    }));
+
+    return results.flat().sort((a, b) => (a._addonScore || 50) - (b._addonScore || 50));
+  }
+
+  async function resolveStreamSources(imdbId, isShow, seasonNum, episodeNum, onBackgroundRefine) {
+    const priorityMode = getStreamPriorityMode();
+    const embedFallbacks = buildEmbedFallbackServers(imdbId, isShow, seasonNum, episodeNum);
+
+    if (priorityMode === 'embeds-first') {
+      // Launch instant CORS-friendly embed immediately while still letting addons refine background server list
+      if (typeof onBackgroundRefine === 'function') {
+        fetchStremioAddonStreams(imdbId, isShow, seasonNum, episodeNum).then((addonStreams) => {
+          if (addonStreams.length > 0) {
+            onBackgroundRefine(buildNormalizedServerList([...embedFallbacks, ...addonStreams], imdbId, isShow, seasonNum, episodeNum));
+          }
+        }).catch(() => {});
+      }
+      return buildNormalizedServerList([], imdbId, isShow, seasonNum, episodeNum);
+    }
+
+    // 1. Installed Stremio / Debrid addons (Nuvio-grade direct Debrid CDNs with permissive CORS)
+    const addonStreams = await fetchStremioAddonStreams(imdbId, isShow, seasonNum, episodeNum).catch(() => []);
+    const addonDirect = addonStreams.filter(s => s.kind !== 'embed');
+    const addonEmbeds = addonStreams.filter(s => s.kind === 'embed');
+
+    let candidateHls = [...addonDirect];
+    let apiSucceeded = false;
+
+    // 2. Try local Vite /api/sources proxy or custom/configured CORS API proxy
     try {
       const apiPath = `/api/sources/${encodeURIComponent(imdbId)}${isShow ? `?s=${seasonNum}&e=${episodeNum}` : ''}`;
       const apiResult = await fetchApiJsonWithMeta(apiPath);
       if (apiResult && apiResult.data) {
+        apiSucceeded = true;
         const rawSources = Array.isArray(apiResult.data.sources) ? apiResult.data.sources : [];
         const isStaticHtmlResponse = apiResult.ct.includes('text/html');
         const scoreSource = (s) => {
@@ -833,55 +1010,61 @@
           }
           candidateHls.push(s);
         }
-
-        if (candidateHls.length > 0) {
-          const immediatePrimary = candidateHls.filter(s => s.group === 'dedicated' || s.steady === true);
-          if (typeof onBackgroundRefine === 'function') {
-            const preflightPromise = preflightHlsCandidates(candidateHls);
-            preflightPromise.then((verifiedHls) => {
-              if (verifiedHls.length > 0) {
-                onBackgroundRefine(buildNormalizedServerList(verifiedHls, imdbId, isShow, seasonNum, episodeNum));
-              }
-            }).catch(() => {});
-
-            if (immediatePrimary.length > 0) {
-              // Start dedicated/steady stream immediately (0ms wait) while backup stars validate in background
-              const quickBackups = candidateHls.filter(s => s.group !== 'dedicated' && !s.steady).slice(0, 3);
-              return buildNormalizedServerList([...immediatePrimary, ...quickBackups], imdbId, isShow, seasonNum, episodeNum);
-            }
-
-            // No dedicated stream: wait up to 1.2s for preflight, or start immediately with top candidates while refining
-            const fastVerified = await Promise.race([
-              preflightPromise,
-              new Promise(resolve => setTimeout(() => resolve(null), 1200))
-            ]);
-            if (Array.isArray(fastVerified) && fastVerified.length > 0) {
-              return buildNormalizedServerList(fastVerified, imdbId, isShow, seasonNum, episodeNum);
-            }
-            return buildNormalizedServerList(candidateHls.slice(0, 4), imdbId, isShow, seasonNum, episodeNum);
-          }
-
-          const verifiedHls = await preflightHlsCandidates(candidateHls);
-          if (verifiedHls.length > 0) {
-            return buildNormalizedServerList(verifiedHls, imdbId, isShow, seasonNum, episodeNum);
-          }
-        }
       }
     } catch {}
 
-    // 2. Check build-time static catalog-index.json for cached direct HTTPS HLS streams (movies & TV episodes)
-    const idx = await fetchStaticCatalogIndex();
-    const cacheKey = isShow ? `${imdbId}:${seasonNum}:${episodeNum}` : imdbId;
-    const cached = idx && idx.sources && Array.isArray(idx.sources[cacheKey]) ? idx.sources[cacheKey] : [];
-    const fallbackHls = [];
-    for (const s of cached) {
-      if (s && typeof s.src === 'string' && /^https:\/\//i.test(s.src)) {
-        fallbackHls.push(s);
+    if (candidateHls.length > 0) {
+      const immediatePrimary = candidateHls.filter(s => s.group === 'dedicated' || s.steady === true);
+      if (typeof onBackgroundRefine === 'function') {
+        const preflightPromise = preflightHlsCandidates(candidateHls);
+        preflightPromise.then((verifiedHls) => {
+          if (verifiedHls.length > 0) {
+            onBackgroundRefine(buildNormalizedServerList([...verifiedHls, ...addonEmbeds], imdbId, isShow, seasonNum, episodeNum));
+          }
+        }).catch(() => {});
+
+        if (immediatePrimary.length > 0) {
+          const quickBackups = candidateHls.filter(s => s.group !== 'dedicated' && !s.steady).slice(0, 3);
+          return buildNormalizedServerList([...immediatePrimary, ...quickBackups, ...addonEmbeds], imdbId, isShow, seasonNum, episodeNum);
+        }
+
+        const fastVerified = await Promise.race([
+          preflightPromise,
+          new Promise(resolve => setTimeout(() => resolve(null), 1200))
+        ]);
+        if (Array.isArray(fastVerified) && fastVerified.length > 0) {
+          return buildNormalizedServerList([...fastVerified, ...addonEmbeds], imdbId, isShow, seasonNum, episodeNum);
+        }
+        if (apiSucceeded) {
+          return buildNormalizedServerList([...candidateHls.slice(0, 4), ...addonEmbeds], imdbId, isShow, seasonNum, episodeNum);
+        }
+      }
+
+      const verifiedHls = await preflightHlsCandidates(candidateHls);
+      if (verifiedHls.length > 0) {
+        return buildNormalizedServerList([...verifiedHls, ...addonEmbeds], imdbId, isShow, seasonNum, episodeNum);
       }
     }
 
-    // 3. Always append CORS/iframe-safe universal embed servers so GitHub Pages ALWAYS plays on PC & mobile
-    return buildNormalizedServerList(fallbackHls, imdbId, isShow, seasonNum, episodeNum);
+    // 3. Only use cached catalog-index.json s.fli.cx streams if API returned JSON or user configured a custom proxy
+    if (apiSucceeded || hasCustomUserApiProxy()) {
+      const idx = await fetchStaticCatalogIndex();
+      const cacheKey = isShow ? `${imdbId}:${seasonNum}:${episodeNum}` : imdbId;
+      const cached = idx && idx.sources && Array.isArray(idx.sources[cacheKey]) ? idx.sources[cacheKey] : [];
+      const cachedHls = cached.filter(s => s && typeof s.src === 'string' && /^https:\/\//i.test(s.src)).slice(0, 4);
+      if (cachedHls.length > 0) {
+        const verifiedCached = await Promise.race([
+          preflightHlsCandidates(cachedHls),
+          new Promise(resolve => setTimeout(() => resolve([]), 1500))
+        ]);
+        if (Array.isArray(verifiedCached) && verifiedCached.length > 0) {
+          return buildNormalizedServerList([...verifiedCached, ...addonEmbeds], imdbId, isShow, seasonNum, episodeNum);
+        }
+      }
+    }
+
+    // 4. Instant CORS/iframe-safe embed servers (VidFast -> 2Embed -> VidLink) with zero dead 403 stalls
+    return buildNormalizedServerList(addonEmbeds, imdbId, isShow, seasonNum, episodeNum);
   }
 
   const SUBTITLE_PREF_LANG_KEY = 'kaira:subtitles:lang';
@@ -1415,6 +1598,12 @@
       tone: "#ad9d96"
     }
   ];
+
+  function findCuratedHeroMeta(slug, imdbId) {
+    return FALLBACK_MOVIE_HERO_SLIDES.find(f => (slug && f.slug === slug) || (imdbId && f.id === imdbId)) ||
+      FALLBACK_TV_HERO_SLIDES.find(f => (slug && f.slug === slug) || (imdbId && f.id === imdbId)) ||
+      null;
+  }
 
   function isItemTvShow(item, defaultIsTv) {
     if (!item) return !!defaultIsTv;
@@ -2157,6 +2346,10 @@
       const genresList = Array.isArray(titleInfo.genres) ? titleInfo.genres.filter(Boolean) : [];
       const rawPoster = titleInfo.poster && !/images\.metahub\.space/i.test(titleInfo.poster) ? titleInfo.poster : '';
       const posterUrl = rawPoster || (imdbId ? `https://s.fli.cx/a/poster/medium/${encodeURIComponent(imdbId)}/img` : '');
+      const heroMatch = findCuratedHeroMeta(titleSlug, imdbId);
+      const stillUrl = safeImageUrl(titleInfo.still || titleInfo.backdrop || heroMatch?.still) ||
+        (imdbId ? `https://images.metahub.space/background/medium/${encodeURIComponent(imdbId)}/img` : '');
+      const toneHex = safeColor(titleInfo.backdropTone || titleInfo.tone || heroMatch?.backdropTone || heroMatch?.tone, '#444e49');
 
       let savedServerName = 'Kaira';
       try { savedServerName = localStorage.getItem('flicx:player:server') || 'Kaira'; } catch {}
@@ -2837,6 +3030,8 @@
           imdbId: imdbId || undefined,
           year: yearStr || '',
           poster: posterUrl || '',
+          still: stillUrl || '',
+          tone: toneHex,
           rating: ratingText || '',
           genre: genresList[0] || '',
           watchUrl: canonicalWatchUrl,
@@ -3729,6 +3924,11 @@
           const nativeUrl = withCorsFlagIfCdn(streamUrl);
           videoEl.src = nativeUrl;
           videoEl.load();
+        }
+
+        if (source.kind === 'mp4') {
+          attachNativeHls(false);
+          return;
         }
 
         ensureHlsLoaded(() => {
@@ -6098,54 +6298,62 @@
   function renderContinueWatchingCardHtml(entry) {
     const slug = normalizeWatchSlug(entry.slug);
     const title = entry.title || slug.replace(/-\d{4}$/, '').split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
-    const posterUrl = safeImageUrl(entry.poster) || (entry.imdbId ? `https://s.fli.cx/a/poster/medium/${encodeURIComponent(entry.imdbId)}/img` : '');
+    const heroMatch = findCuratedHeroMeta(slug, entry.imdbId);
+    const posterFallback = safeImageUrl(entry.poster) || (entry.imdbId ? `https://s.fli.cx/a/poster/medium/${encodeURIComponent(entry.imdbId)}/img` : '');
+    const stillUrl = safeImageUrl(entry.still) || safeImageUrl(heroMatch?.still) ||
+      (entry.imdbId ? `https://images.metahub.space/background/medium/${encodeURIComponent(entry.imdbId)}/img` : '') ||
+      posterFallback;
     const watchHref = withBasePath(entry.watchUrl || `/watch/${encodeURIComponent(slug)}`);
     const timeLeftLabel = formatContinueTimeLeft(entry);
-    const pct = entry.mode === 'direct' && entry.progressPercent > 0 ? Math.min(99, Math.max(2, entry.progressPercent)) : 0;
-    const toneColor = safeColor(entry.tone, '#2a2623');
+    const toneColor = safeColor(entry.tone || heroMatch?.backdropTone || heroMatch?.tone, '#444e49');
 
     return `
       <div class="card kaira-cw-card" style="--tone:${toneColor}" data-cw-slug="${escapeAttr(slug)}">
-        <div class="card-art card-poster">
+        <div class="card-art card-still">
           <span class="card-pic">
-            ${posterUrl
-              ? `<img data-fade="true" src="${escapeAttr(posterUrl)}" alt="" width="500" height="750" loading="lazy" decoding="async" draggable="false" onload="this.setAttribute('data-loaded','')" onerror="this.setAttribute('data-failed','true')" />`
-              : `<img data-fade="true" data-failed="true" alt="" width="500" height="750" />`}
+            ${stillUrl
+              ? `<img data-fade="true" src="${escapeAttr(stillUrl)}" data-fallback-src="${escapeAttr(posterFallback)}" alt="" width="640" height="360" loading="lazy" decoding="async" draggable="false" onload="this.setAttribute('data-loaded','')" onerror="if(this.dataset.fallbackSrc&&this.src!==this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;}else{this.setAttribute('data-failed','true');}" />`
+              : `<img data-fade="true" data-failed="true" alt="" width="640" height="360" />`}
           </span>
           <span class="card-fallback" aria-hidden="true">${escapeHtml(title)}</span>
           <span class="kaira-cw-play-badge" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M5.5 4.5v15l13-7.5-13-7.5Z"/></svg>
-          </span>
-          <span class="kaira-cw-overlay">
-            <span class="kaira-cw-title">${escapeHtml(title)}</span>
-            <span class="kaira-cw-meta">${escapeHtml(timeLeftLabel)}</span>
-            ${pct > 0
-              ? `<span class="kaira-cw-track" aria-hidden="true"><span class="kaira-cw-fill" style="width:${pct}%"></span></span>`
-              : `<span class="kaira-cw-track kaira-cw-track-embed" aria-hidden="true"><span class="kaira-cw-fill" style="width:100%"></span></span>`}
           </span>
           <a class="card-link" data-film="${escapeAttr(slug)}" data-rail-focus="true" aria-label="Continue watching ${escapeAttr(title)} (${escapeAttr(timeLeftLabel)})" href="${escapeAttr(watchHref)}"></a>
           <button type="button" class="kaira-cw-remove" data-cw-remove="${escapeAttr(slug)}" aria-label="Remove ${escapeAttr(title)} from Continue Watching" title="Remove from Continue Watching">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
+        <div class="kaira-cw-below">
+          <div class="kaira-cw-below-title">${escapeHtml(title)}</div>
+          <div class="kaira-cw-below-sub">${escapeHtml(timeLeftLabel)}</div>
+        </div>
       </div>
     `;
   }
 
-  function buildContinueWatchingSectionHtml(sectionId, items) {
+  function buildContinueWatchingSectionHtml(sectionId, items, options) {
+    const opts = options || {};
+    const leadItem = items[0] || {};
+    const leadHero = findCuratedHeroMeta(normalizeWatchSlug(leadItem.slug), leadItem.imdbId);
+    const ambientTone = safeColor(leadItem.tone || leadHero?.backdropTone || leadHero?.tone, '#444e49');
+    const isLibrary = Boolean(opts.isLibrary);
+
     return `
-      <section id="${escapeAttr(sectionId)}" class="section pt-6 md:pt-4 kaira-cw-section" aria-labelledby="${escapeAttr(sectionId)}-title">
+      <section id="${escapeAttr(sectionId)}" class="section pt-6 md:pt-5 pb-6 md:pb-8 kaira-cw-section" style="--cw-ambient:${ambientTone}" aria-labelledby="${escapeAttr(sectionId)}-title">
         <header class="shell gutter relative z-[1] mb-4 flex justify-between md:mb-5 items-baseline gap-6">
           <div class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 id="${escapeAttr(sectionId)}-title" class="section-title min-w-0 max-w-full text-section font-semibold">
-              <span class="title-row">Continue Watching</span>
+              <span class="title-row">Continue watching</span>
             </h2>
           </div>
-          <button type="button" class="section-action kaira-cw-clear-all -mr-2 flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2">Clear all</button>
+          ${isLibrary
+            ? `<button type="button" class="section-action kaira-cw-clear-all -mr-2 flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2">Clear all</button>`
+            : `<a class="section-action kaira-cw-see-all -mr-2 flex h-9 shrink-0 items-center gap-1 rounded-full px-2" href="${escapeAttr(withBasePath('/library'))}">See all <span aria-hidden="true">&rarr;</span></a>`}
         </header>
-        <div class="shell">
+        <div class="shell relative z-[1]">
           <div class="rail">
-            <div role="list" aria-label="Continue Watching" class="rail-track [--cols:2.35] sm:[--cols:3.4] md:[--cols:4.3] lg:[--cols:5] xl:[--cols:6] 2xl:[--cols:7]">
+            <div role="list" aria-label="Continue watching" class="rail-track [--cols:1.3] sm:[--cols:2.15] md:[--cols:3.1] lg:[--cols:3.6] xl:[--cols:4.2] 2xl:[--cols:4.4]">
               ${items.map(item => `<div role="listitem">${renderContinueWatchingCardHtml(item)}</div>`).join('')}
             </div>
           </div>
@@ -6196,7 +6404,7 @@
       if (existing) existing.remove();
       return;
     }
-    const html = buildContinueWatchingSectionHtml('kaira-library-cw-section', items);
+    const html = buildContinueWatchingSectionHtml('kaira-library-cw-section', items, { isLibrary: true });
     if (existing) {
       existing.outerHTML = html;
     } else {
@@ -11568,9 +11776,43 @@
         }
       }
 
-      /* Continue Watching Rail, Cards, Detail CTA & Player Resume Pill */
+      /* Continue Watching Apple TV+ Landscape Shelf, Cards & Ambient Wash */
       .continue-outline {
         display: none !important;
+      }
+      .kaira-cw-section {
+        position: relative;
+        overflow-x: clip;
+      }
+      .kaira-cw-section::before {
+        content: "";
+        position: absolute;
+        inset: -3.5rem 0 -3.5rem;
+        z-index: 0;
+        pointer-events: none;
+        background:
+          radial-gradient(64% 86% at 24% 48%, color-mix(in oklab, var(--cw-ambient, #444e49) 46%, transparent) 0%, transparent 74%),
+          linear-gradient(180deg, transparent 0%, color-mix(in oklab, var(--cw-ambient, #444e49) 24%, transparent) 22%, color-mix(in oklab, var(--cw-ambient, #444e49) 26%, transparent) 72%, transparent 100%);
+        -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 18%, #000 76%, transparent 100%);
+        mask-image: linear-gradient(180deg, transparent 0%, #000 18%, #000 76%, transparent 100%);
+      }
+      .kaira-cw-section .rail-track {
+        --cols: 1.35;
+      }
+      @media (min-width: 640px) {
+        .kaira-cw-section .rail-track { --cols: 2.2; }
+      }
+      @media (min-width: 768px) {
+        .kaira-cw-section .rail-track { --cols: 3.1; }
+      }
+      @media (min-width: 1024px) {
+        .kaira-cw-section .rail-track { --cols: 3.6; }
+      }
+      @media (min-width: 1280px) {
+        .kaira-cw-section .rail-track { --cols: 4.2; }
+      }
+      @media (min-width: 1536px) {
+        .kaira-cw-section .rail-track { --cols: 4.4; }
       }
       .kaira-cw-section .section-head {
         display: flex;
@@ -11578,68 +11820,58 @@
         justify-content: space-between;
         gap: 1rem;
       }
+      .kaira-cw-see-all,
       .kaira-cw-clear-all {
         background: transparent;
         border: none;
-        color: rgba(255, 255, 255, 0.56);
-        font-size: 0.85rem;
+        color: rgba(255, 255, 255, 0.72);
+        font-size: 0.875rem;
         font-weight: 500;
         cursor: pointer;
+        text-decoration: none;
         padding: 0.35rem 0.65rem;
         border-radius: 999px;
         transition: color 0.18s ease, background-color 0.18s ease;
       }
+      .kaira-cw-see-all:hover,
       .kaira-cw-clear-all:hover {
         color: #ffffff;
         background: rgba(255, 255, 255, 0.1);
       }
-      .kaira-cw-card .kaira-cw-overlay {
-        position: absolute;
-        inset-inline: 0;
-        bottom: 0;
-        z-index: 3;
+      .kaira-cw-card {
         display: flex;
         flex-direction: column;
-        gap: 0.25rem;
-        padding: 2.25rem 0.7rem 0.65rem;
-        background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.72) 52%, rgba(0, 0, 0, 0.92) 100%);
-        pointer-events: none;
       }
-      .kaira-cw-title {
-        color: #ffffff;
-        font-size: 0.84rem;
+      .kaira-cw-card .card-still {
+        border-radius: 12px;
+        box-shadow: 0 12px 28px -12px rgba(0, 0, 0, 0.65);
+      }
+      .kaira-cw-below {
+        margin-top: 0.55rem;
+        padding-inline: 0.125rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.125rem;
+        min-width: 0;
+      }
+      .kaira-cw-below-title {
+        color: var(--color-fg, #f8f7f4);
+        font-size: 0.9375rem;
         font-weight: 600;
         line-height: 1.25;
+        letter-spacing: -0.01em;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
-        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
       }
-      .kaira-cw-meta {
-        color: rgba(255, 255, 255, 0.76);
-        font-size: 0.72rem;
-        font-weight: 500;
-        letter-spacing: 0.01em;
-      }
-      .kaira-cw-track {
-        display: block;
-        width: 100%;
-        height: 3.5px;
-        margin-top: 0.2rem;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.24);
+      .kaira-cw-below-sub {
+        color: var(--color-fg-muted, rgba(255, 255, 255, 0.68));
+        font-size: 0.8125rem;
+        font-weight: 400;
+        line-height: 1.3;
+        white-space: nowrap;
         overflow: hidden;
-      }
-      .kaira-cw-fill {
-        display: block;
-        height: 100%;
-        border-radius: 999px;
-        background: var(--color-flare, #f59e0b);
-        box-shadow: 0 0 8px rgba(245, 158, 11, 0.55);
-      }
-      .kaira-cw-track-embed .kaira-cw-fill {
-        background: rgba(255, 255, 255, 0.58);
-        box-shadow: none;
+        text-overflow: ellipsis;
       }
       .kaira-cw-play-badge {
         position: absolute;
@@ -13272,33 +13504,71 @@
     const style = document.createElement('style');
     style.id = 'kaira-ux-ads-style';
     style.textContent = `
-      .kaira-ad-slot-host,
       .kaira-ad-grid-item {
         list-style: none;
-        margin: 0;
-        padding: 0;
-      }
-      .kaira-ad-grid-item {
         grid-column: 1 / -1;
+      }
+      ul.film-grid:has(> .kaira-ad-grid-item:not(.kaira-ad-filled):not(.kaira-ad-collapsed)) {
+        position: relative;
+      }
+      /* Keep exact container width for AdSense sizing & scroll trigger, but take 0px flow height
+         and hide any temporary AdSense iframe surface until data-ad-status="filled" arrives. */
+      .kaira-ad-slot-host:not(.kaira-ad-filled):not(.kaira-ad-collapsed),
+      .kaira-ad-grid-item:not(.kaira-ad-filled):not(.kaira-ad-collapsed) {
+        position: absolute !important;
+        left: 0 !important;
+        right: 0 !important;
+        height: 0 !important;
+        max-height: 0 !important;
+        min-height: 0 !important;
+        margin-top: 0 !important;
+        margin-bottom: 0 !important;
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
+        overflow: hidden !important;
+        visibility: hidden !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        z-index: -1 !important;
+      }
+      .kaira-ad-slot-host:not(.kaira-ad-filled):not(.kaira-ad-collapsed) .kaira-ad-wrap,
+      .kaira-ad-grid-item:not(.kaira-ad-filled):not(.kaira-ad-collapsed) .kaira-ad-wrap,
+      .kaira-ad-slot-host:not(.kaira-ad-filled):not(.kaira-ad-collapsed) ins.adsbygoogle iframe,
+      .kaira-ad-grid-item:not(.kaira-ad-filled):not(.kaira-ad-collapsed) ins.adsbygoogle iframe {
+        visibility: hidden !important;
+        opacity: 0 !important;
+        height: 0 !important;
+        max-height: 0 !important;
+        min-height: 0 !important;
+        width: 0 !important;
+        background: transparent !important;
+        pointer-events: none !important;
+      }
+      .kaira-ad-slot-host.kaira-ad-filled {
+        margin-block: clamp(1rem, 2.2vw, 1.75rem);
       }
       .kaira-ad-wrap {
         width: 100%;
-        margin: 22px auto;
-        padding: 12px 16px 14px;
+        padding: 0;
         border-radius: 18px;
+        background: transparent;
+        border: 1px solid transparent;
+        overflow: hidden;
+        transition: opacity 0.22s ease;
+      }
+      .kaira-ad-filled > .kaira-ad-wrap {
+        padding: 12px 16px 14px;
         background: rgba(255, 255, 255, 0.032);
-        border: 1px solid rgba(255, 255, 255, 0.085);
+        border-color: rgba(255, 255, 255, 0.085);
         box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
         backdrop-filter: blur(12px);
         -webkit-backdrop-filter: blur(12px);
-        overflow: hidden;
-        transition: opacity 0.2s ease;
       }
-      .kaira-ad-grid-item .kaira-ad-wrap {
-        margin: 12px 0;
+      .kaira-ad-grid-item.kaira-ad-filled > .kaira-ad-wrap {
+        margin-block: 12px;
       }
       .kaira-ad-label {
-        display: flex;
+        display: none;
         align-items: center;
         justify-content: space-between;
         margin-bottom: 8px;
@@ -13309,27 +13579,28 @@
         color: rgba(255, 255, 255, 0.42);
         user-select: none;
       }
+      .kaira-ad-filled .kaira-ad-label {
+        display: flex;
+      }
       .kaira-ad-body {
-        min-height: 90px;
+        min-height: 0;
+        width: 100%;
         display: flex;
         align-items: center;
         justify-content: center;
       }
       @media (max-width: 640px) {
-        .kaira-ad-wrap {
+        .kaira-ad-filled > .kaira-ad-wrap {
           padding: 10px 12px 12px;
           border-radius: 14px;
-          margin: 16px auto;
-        }
-        .kaira-ad-body {
-          min-height: 50px;
         }
       }
       .kaira-ad-slot-host.kaira-ad-collapsed,
       .kaira-ad-grid-item.kaira-ad-collapsed,
       .kaira-ad-wrap.kaira-ad-collapsed {
         display: none !important;
-        margin: 0 !important;
+        margin-top: 0 !important;
+        margin-bottom: 0 !important;
         padding: 0 !important;
         height: 0 !important;
         min-height: 0 !important;
@@ -13466,18 +13737,31 @@
 
   function collapseAdContainer(hostEl) {
     if (!hostEl) return;
+    hostEl.classList.remove('kaira-ad-filled');
     hostEl.classList.add('kaira-ad-collapsed');
     hostEl.setAttribute('aria-hidden', 'true');
     const wrap = hostEl.querySelector('.kaira-ad-wrap');
     if (wrap) wrap.classList.add('kaira-ad-collapsed');
   }
 
+  function revealFilledAdContainer(hostEl) {
+    if (!hostEl) return;
+    hostEl.classList.remove('kaira-ad-collapsed');
+    hostEl.classList.add('kaira-ad-filled');
+    hostEl.removeAttribute('aria-hidden');
+    const wrap = hostEl.querySelector('.kaira-ad-wrap');
+    if (wrap) wrap.classList.remove('kaira-ad-collapsed');
+    if (hostEl.__kairaAdTimeout) {
+      clearTimeout(hostEl.__kairaAdTimeout);
+      hostEl.__kairaAdTimeout = null;
+    }
+  }
+
   function hasPopulatedAdContent(insEl) {
     if (!insEl) return false;
     const status = (insEl.getAttribute('data-ad-status') || '').toLowerCase();
     if (status === 'unfilled') return false;
-    if (status === 'filled') return true;
-    return Boolean(insEl.querySelector('iframe') && insEl.getBoundingClientRect().height > 10);
+    return status === 'filled';
   }
 
   function observeAdSlotStatus(hostEl, insEl) {
@@ -13488,12 +13772,7 @@
       if (status === 'unfilled') {
         collapseAdContainer(hostEl);
       } else if (status === 'filled') {
-        hostEl.classList.remove('kaira-ad-collapsed');
-        hostEl.removeAttribute('aria-hidden');
-        if (hostEl.__kairaAdTimeout) {
-          clearTimeout(hostEl.__kairaAdTimeout);
-          hostEl.__kairaAdTimeout = null;
-        }
+        revealFilledAdContainer(hostEl);
       }
     };
 
@@ -13502,13 +13781,6 @@
       mo.observe(insEl, { attributes: true, attributeFilter: ['data-ad-status'] });
       hostEl.__kairaAdObserver = mo;
     }
-
-    hostEl.__kairaAdTimeout = setTimeout(() => {
-      if (!hostEl.isConnected) return;
-      if (!hasPopulatedAdContent(insEl)) {
-        collapseAdContainer(hostEl);
-      }
-    }, 6500);
   }
 
   function triggerAdPush(hostEl, insEl, clientId) {
@@ -13524,6 +13796,13 @@
       if (!hostEl.isConnected || isUxWatchRoute()) return;
       try {
         (window.adsbygoogle = window.adsbygoogle || []).push({});
+        if (hostEl.__kairaAdTimeout) clearTimeout(hostEl.__kairaAdTimeout);
+        hostEl.__kairaAdTimeout = setTimeout(() => {
+          if (!hostEl.isConnected) return;
+          if (!hasPopulatedAdContent(insEl)) {
+            collapseAdContainer(hostEl);
+          }
+        }, 8000);
       } catch {
         collapseAdContainer(hostEl);
       }
