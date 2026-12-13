@@ -13250,6 +13250,7 @@
 
   // --- UX-Safe AdSense Orchestrator (Options 1, 3, and 4) ---
   const DEFAULT_ADSENSE_CLIENT = 'ca-pub-9047551447187712';
+  const DEFAULT_ADSENSE_DISPLAY_SLOT = '3972799248';
   const RAIL_AD_ROUTES = new Set(['/', '/movies', '/tv']);
   const FEED_AD_ROUTES = new Set([
     '/discover',
@@ -13373,8 +13374,21 @@
     const railMeta = document.querySelector('meta[name="kaira-adsense-rail-slot"]')?.getAttribute('content') || '';
     const feedMeta = document.querySelector('meta[name="kaira-adsense-feed-slot"]')?.getAttribute('content') || '';
 
-    const railSlot = sanitizeNumericSlotId(localCfg.railSlot || runtimeCfg.railSlot || railMeta);
-    const feedSlot = sanitizeNumericSlotId(localCfg.feedSlot || runtimeCfg.feedSlot || feedMeta);
+    const rawRail =
+      'railSlot' in localCfg
+        ? localCfg.railSlot
+        : 'railSlot' in runtimeCfg
+          ? runtimeCfg.railSlot
+          : railMeta || DEFAULT_ADSENSE_DISPLAY_SLOT;
+    const rawFeed =
+      'feedSlot' in localCfg
+        ? localCfg.feedSlot
+        : 'feedSlot' in runtimeCfg
+          ? runtimeCfg.feedSlot
+          : feedMeta || DEFAULT_ADSENSE_DISPLAY_SLOT;
+
+    const railSlot = sanitizeNumericSlotId(rawRail);
+    const feedSlot = sanitizeNumericSlotId(rawFeed);
 
     return {
       client: rawClient,

@@ -10,6 +10,7 @@ export interface AdPlacementDecision {
 }
 
 const DEFAULT_ADSENSE_CLIENT = 'ca-pub-9047551447187712';
+const DEFAULT_ADSENSE_DISPLAY_SLOT = '3972799248';
 
 function sanitizeSlotId(raw: unknown): string {
   const s = String(raw || '').trim();
@@ -51,10 +52,23 @@ export function resolveAdConfig(
     }
   }
 
+  const rawRailSlot =
+    stored && 'railSlot' in stored
+      ? stored.railSlot
+      : windowConfig && 'railSlot' in windowConfig
+        ? windowConfig.railSlot
+        : DEFAULT_ADSENSE_DISPLAY_SLOT;
+  const rawFeedSlot =
+    stored && 'feedSlot' in stored
+      ? stored.feedSlot
+      : windowConfig && 'feedSlot' in windowConfig
+        ? windowConfig.feedSlot
+        : DEFAULT_ADSENSE_DISPLAY_SLOT;
+
   return {
     client: sanitizeClientId(stored?.client ?? windowConfig?.client),
-    railSlot: sanitizeSlotId(stored?.railSlot ?? windowConfig?.railSlot),
-    feedSlot: sanitizeSlotId(stored?.feedSlot ?? windowConfig?.feedSlot),
+    railSlot: sanitizeSlotId(rawRailSlot),
+    feedSlot: sanitizeSlotId(rawFeedSlot),
   };
 }
 
