@@ -16,6 +16,7 @@ function normalizeBasePath(raw) {
 
 const basePath = normalizeBasePath(process.env.VITE_BASE_PATH || process.env.BASE_PATH || '/');
 const apiProxyBase = String(process.env.VITE_API_PROXY_URL || process.env.KAIRA_API_PROXY_URL || '').trim().replace(/\/$/, '');
+const selfDebridBase = String(process.env.VITE_SELF_DEBRID_URL || process.env.KAIRA_SELF_DEBRID_URL || '').trim().replace(/\/$/, '');
 const DEFAULT_ADSENSE_CLIENT = 'ca-pub-9047551447187712';
 const DEFAULT_ADSENSE_RAIL_SLOT = '5944356465';
 const DEFAULT_ADSENSE_FEED_SLOT = '3972799248';
@@ -90,6 +91,12 @@ function injectRuntimeConfig(html, base, proxyBase) {
     out = out.replace(
       '</head>',
       `<script>window.__KAIRA_API_PROXY__=${JSON.stringify(proxyBase)};</script></head>`
+    );
+  }
+  if (selfDebridBase && !out.includes('__KAIRA_SELF_DEBRID__')) {
+    out = out.replace(
+      '</head>',
+      `<script>window.__KAIRA_SELF_DEBRID__=${JSON.stringify(selfDebridBase)};</script></head>`
     );
   }
   if (!out.includes('__KAIRA_ADS_CONFIG__') && (adSenseRailSlot || adSenseFeedSlot || adSenseClient !== 'ca-pub-9047551447187712')) {

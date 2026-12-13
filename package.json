@@ -9,8 +9,9 @@
     "build": "vite build && node scripts/prepare-gh-pages.mjs",
     "build:pages": "vite build && node scripts/prepare-gh-pages.mjs",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "self-debrid": "node server/self-debrid.mjs",
     "lint": "tsc --noEmit",
-    "test": "node --test tests/player.test.js && npx --yes tsx --test src/utils/kairaMiddlewareUtils.test.ts src/utils/subtitleParser.test.ts src/utils/castHelper.test.ts src/utils/continueWatching.test.ts src/utils/playerUxHelpers.test.ts src/utils/appleTvPlayerUtils.test.ts src/utils/adSlotHelper.test.ts src/components/Splash/splashTiming.test.ts src/services/player/playerHudUtils.test.ts src/services/addons/streamFallback.test.ts src/services/addons/stremioProtocol.test.ts src/services/auditFixes.test.ts src/platform/android/android.test.ts",
+    "test": "node --test tests/player.test.js server/selfDebrid.test.mjs && npx --yes tsx --test src/utils/kairaMiddlewareUtils.test.ts src/utils/subtitleParser.test.ts src/utils/castHelper.test.ts src/utils/continueWatching.test.ts src/utils/playerUxHelpers.test.ts src/utils/appleTvPlayerUtils.test.ts src/utils/adSlotHelper.test.ts src/components/Splash/splashTiming.test.ts src/services/player/playerHudUtils.test.ts src/services/addons/streamFallback.test.ts src/services/addons/stremioProtocol.test.ts src/services/auditFixes.test.ts src/platform/android/android.test.ts",
     "electron:dev": "concurrently -k \"cross-env NODE_ENV=development vite\" \"wait-on tcp:5173 && cross-env NODE_ENV=development electron .\"",
     "electron:build": "npm run build && cross-env NODE_ENV=production electron .",
     "start": "cross-env NODE_ENV=production electron .",
@@ -31,7 +32,8 @@
     "peerjs": "^1.5.5",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "webtorrent": "^3.0.21"
   },
   "devDependencies": {
     "@types/node": "^22.13.4",

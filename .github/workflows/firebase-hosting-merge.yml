@@ -28,6 +28,7 @@ jobs:
       - name: Build static bundle
         env:
           VITE_API_PROXY_URL: ${{ vars.KAIRA_API_PROXY_URL }}
+          VITE_SELF_DEBRID_URL: ${{ vars.KAIRA_SELF_DEBRID_URL }}
           VITE_ADSENSE_CLIENT: ${{ vars.KAIRA_ADSENSE_CLIENT }}
           VITE_ADSENSE_RAIL_SLOT: ${{ vars.KAIRA_ADSENSE_RAIL_SLOT }}
           VITE_ADSENSE_FEED_SLOT: ${{ vars.KAIRA_ADSENSE_FEED_SLOT }}

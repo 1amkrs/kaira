@@ -138,6 +138,7 @@ Kaira X Flicx/
 | --- | --- |
 | `VITE_BASE_PATH` / `BASE_PATH` | Base URL path for assets, manifest, and SPA routing (`/` default, `/kaira/` for GitHub Pages) |
 | `VITE_API_PROXY_URL` / `KAIRA_API_PROXY_URL` | Public HTTPS origin of the Cloudflare Worker (`workers/kaira-api-proxy.js`) used by static builds (`window.__KAIRA_API_PROXY__`) |
+| `VITE_SELF_DEBRID_URL` / `KAIRA_SELF_DEBRID_URL` | Optional origin of your Self-Debrid WebTorrent server (`server/self-debrid.mjs` on `:8081` or VPS HTTPS domain) for automatic Torrentio playback (`window.__KAIRA_SELF_DEBRID__`) |
 | `VITE_ADSENSE_CLIENT` / `VITE_ADSENSE_RAIL_SLOT` / `VITE_ADSENSE_FEED_SLOT` | Optional Google AdSense publisher ID and numeric slot IDs for below-the-fold home/movies/TV rail banners and browse/search in-feed units (strictly disabled on `/watch/*` player pages and auto-collapsed if unfilled) |
 | `ELECTRON_SKIP_BINARY_DOWNLOAD` | Set to `1` in headless CI environments to skip downloading Electron binaries |
 

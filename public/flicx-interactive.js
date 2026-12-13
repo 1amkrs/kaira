@@ -950,6 +950,127 @@
     return results.flat().sort((a, b) => (a._addonScore || 50) - (b._addonScore || 50));
   }
 
+  function getSelfDebridBase() {
+    let raw = '';
+    try {
+      raw = (localStorage.getItem('kaira:self-debrid-url') || '').trim();
+    } catch {}
+    if (!raw && typeof window.__KAIRA_SELF_DEBRID__ === 'string' && window.__KAIRA_SELF_DEBRID__.trim()) {
+      raw = window.__KAIRA_SELF_DEBRID__.trim();
+    }
+    if (!raw || !/^https?:\/\//i.test(raw)) return '';
+    return raw.replace(/\/+$/, '');
+  }
+
+  let cachedSelfDebridResult = null;
+  async function probeSelfDebridServer() {
+    if (cachedSelfDebridResult && Date.now() - cachedSelfDebridResult.at < 15000) {
+      return cachedSelfDebridResult.url;
+    }
+    const configured = getSelfDebridBase();
+    const candidates = configured
+      ? [configured]
+      : ['http://127.0.0.1:8081', 'http://localhost:8081'];
+
+    for (const candidate of candidates) {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 700) : null;
+      try {
+        const res = await fetch(`${candidate}/health`, { signal: ctrl ? ctrl.signal : undefined });
+        if (timer) clearTimeout(timer);
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data && data.ok) {
+            cachedSelfDebridResult = { url: candidate, at: Date.now() };
+            return candidate;
+          }
+        }
+      } catch {
+        if (timer) clearTimeout(timer);
+      }
+    }
+    cachedSelfDebridResult = { url: '', at: Date.now() };
+    return '';
+  }
+
+  async function fetchTorrentioSelfDebridStreams(imdbId, isShow, seasonNum, episodeNum) {
+    const cleanImdb = String(imdbId || '').trim();
+    if (!/^tt\d+$/i.test(cleanImdb)) return [];
+    const selfUrl = await probeSelfDebridServer();
+    if (!selfUrl) return [];
+
+    // 1. Prefer server-side /resolve?imdbId=... (pre-ranked & cache-aware)
+    const mediaType = isShow ? 'series' : 'movie';
+    const resolveParams = new URLSearchParams({ imdbId: cleanImdb, type: mediaType });
+    if (isShow) {
+      resolveParams.set('s', String(Math.max(1, Number(seasonNum) || 1)));
+      resolveParams.set('e', String(Math.max(1, Number(episodeNum) || 1)));
+    }
+    try {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 6500) : null;
+      const res = await fetch(`${selfUrl}/resolve?${resolveParams.toString()}`, {
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      if (timer) clearTimeout(timer);
+      if (res.ok) {
+        const payload = await res.json();
+        const list = Array.isArray(payload?.sources) ? payload.sources : [];
+        if (list.length > 0) {
+          return list.map(s => ({
+            ...s,
+            kind: 'mp4',
+            group: 'dedicated',
+            steady: true,
+            verifiedLive: true,
+            isSelfDebrid: true,
+          }));
+        }
+      }
+    } catch {}
+
+    // 2. Fallback: query Torrentio directly from browser and route infoHash -> Self-Debrid /stream/:hash
+    const mediaKey = isShow
+      ? `${cleanImdb}:${Math.max(1, Number(seasonNum) || 1)}:${Math.max(1, Number(episodeNum) || 1)}`
+      : cleanImdb;
+    try {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+      const tRes = await fetch(`https://torrentio.strem.fun/stream/${mediaType}/${encodeURIComponent(mediaKey)}.json`, {
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      if (timer) clearTimeout(timer);
+      if (!tRes.ok) return [];
+      const tData = await tRes.json();
+      const raw = Array.isArray(tData?.streams) ? tData.streams : [];
+      const valid = raw
+        .filter(s => s && /^[a-f0-9]{40}$/i.test(String(s.infoHash || '').trim()) && !/invalid.*apikey/i.test(`${s.name || ''} ${s.title || ''}`))
+        .slice(0, 8);
+      return valid.map((s) => {
+        const hash = String(s.infoHash).trim().toLowerCase();
+        const combined = `${s.name || ''} ${s.title || ''}`;
+        const qMatch = combined.match(/\b(2160p|4K|1080p|720p|480p)\b/i);
+        const quality = qMatch ? (qMatch[1].toUpperCase() === '2160P' ? '4K' : qMatch[1].toUpperCase()) : 'HD';
+        const qParams = [
+          Number.isInteger(Number(s.fileIdx)) ? `file=${Number(s.fileIdx)}` : '',
+          'audio=aac&transcode=1',
+        ].filter(Boolean).join('&');
+        return {
+          name: `Torrentio ⚡ ${quality}`,
+          quality,
+          kind: 'mp4',
+          src: `${selfUrl}/stream/${hash}?${qParams}`,
+          group: 'dedicated',
+          steady: true,
+          verifiedLive: true,
+          isSelfDebrid: true,
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
   async function resolveStreamSources(imdbId, isShow, seasonNum, episodeNum, onBackgroundRefine) {
     const priorityMode = getStreamPriorityMode();
     const embedFallbacks = buildEmbedFallbackServers(imdbId, isShow, seasonNum, episodeNum);
@@ -966,12 +1087,15 @@
       return buildNormalizedServerList([], imdbId, isShow, seasonNum, episodeNum);
     }
 
-    // 1. Installed Stremio / Debrid addons (Nuvio-grade direct Debrid CDNs with permissive CORS)
-    const addonStreams = await fetchStremioAddonStreams(imdbId, isShow, seasonNum, episodeNum).catch(() => []);
+    // 1. Auto-query Self-Debrid (:8081 / VPS) + Torrentio and any installed Stremio/Debrid addons in parallel
+    const [selfDebridStreams, addonStreams] = await Promise.all([
+      fetchTorrentioSelfDebridStreams(imdbId, isShow, seasonNum, episodeNum).catch(() => []),
+      fetchStremioAddonStreams(imdbId, isShow, seasonNum, episodeNum).catch(() => []),
+    ]);
     const addonDirect = addonStreams.filter(s => s.kind !== 'embed');
     const addonEmbeds = addonStreams.filter(s => s.kind === 'embed');
 
-    let candidateHls = [...addonDirect];
+    let candidateHls = [...selfDebridStreams, ...addonDirect];
     let apiSucceeded = false;
 
     // 2. Try local Vite /api/sources proxy or custom/configured CORS API proxy
@@ -3850,9 +3974,10 @@
         bufferingEl.style.display = 'block';
         renderActiveSubtitleCue();
 
-        // Stall guard: fail fast if playlist doesn't resolve, give verified/dedicated streams time to finish segment 1 once variant loads
-        const isFastFailUnverified = source.group === 'external' && !source.steady && !source.verifiedLive;
-        const stallTimeoutMs = isFastFailUnverified ? 5500 : (isAppleMobile ? 18000 : 12000);
+        // Stall guard: give Self-Debrid/WebTorrent streams time to discover peers & buffer, fail fast on unverified externals
+        const isSelfDebridStream = Boolean(source.isSelfDebrid || String(streamUrl).includes(':8081'));
+        const isFastFailUnverified = !isSelfDebridStream && source.group === 'external' && !source.steady && !source.verifiedLive;
+        const stallTimeoutMs = isSelfDebridStream ? 32000 : (isFastFailUnverified ? 5500 : (isAppleMobile ? 18000 : 12000));
         const armStallTimer = (ms) => {
           clearTimeout(streamLoadTimer);
           streamLoadTimer = setTimeout(() => {
@@ -3873,7 +3998,7 @@
         function attachNativeHls(retryWithoutCors) {
           if (isDestroyed || token !== activeStreamToken || !videoEl.isConnected) return;
           clearNativeStreamListeners();
-          armStallTimer(isFastFailUnverified ? 7000 : 18000);
+          armStallTimer(isSelfDebridStream ? 32000 : (isFastFailUnverified ? 7000 : 18000));
           if (retryWithoutCors) {
             videoEl.removeAttribute('crossorigin');
           } else {
