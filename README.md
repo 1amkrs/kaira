@@ -138,6 +138,7 @@ Kaira X Flicx/
 | --- | --- |
 | `VITE_BASE_PATH` / `BASE_PATH` | Base URL path for assets, manifest, and SPA routing (`/` default, `/kaira/` for GitHub Pages) |
 | `VITE_API_PROXY_URL` / `KAIRA_API_PROXY_URL` | Public HTTPS origin of the Cloudflare Worker (`workers/kaira-api-proxy.js`) used by static builds (`window.__KAIRA_API_PROXY__`) |
+| `VITE_ADSENSE_CLIENT` / `VITE_ADSENSE_RAIL_SLOT` / `VITE_ADSENSE_FEED_SLOT` | Optional Google AdSense publisher ID and numeric slot IDs for below-the-fold home/movies/TV rail banners and browse/search in-feed units (strictly disabled on `/watch/*` player pages and auto-collapsed if unfilled) |
 | `ELECTRON_SKIP_BINARY_DOWNLOAD` | Set to `1` in headless CI environments to skip downloading Electron binaries |
 
 The Cloudflare Worker in [workers/kaira-api-proxy.js](workers/kaira-api-proxy.js) proxies `/api/introdb`, `/api/*`, and `/s/*` requests with upstream `Referer` headers and permissive CORS headers so static deployments on GitHub Pages and Firebase Hosting can resolve stream sources, subtitles, and intro timestamps cleanly.

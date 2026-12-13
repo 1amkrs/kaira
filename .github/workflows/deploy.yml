@@ -40,6 +40,9 @@ jobs:
         env:
           VITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}/
           VITE_API_PROXY_URL: ${{ vars.KAIRA_API_PROXY_URL }}
+          VITE_ADSENSE_CLIENT: ${{ vars.KAIRA_ADSENSE_CLIENT }}
+          VITE_ADSENSE_RAIL_SLOT: ${{ vars.KAIRA_ADSENSE_RAIL_SLOT }}
+          VITE_ADSENSE_FEED_SLOT: ${{ vars.KAIRA_ADSENSE_FEED_SLOT }}
         run: npm run build:pages
 
       - name: Upload artifact

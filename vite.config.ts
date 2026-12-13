@@ -386,7 +386,7 @@ function createKairaMiddleware(rootDir: string) {
         if (fs.existsSync(indexFile)) {
           const rawFile = fs.readFileSync(indexFile, 'utf-8');
           if (isValidAppPageHtml(rawFile, cleanPath)) {
-            const content = prepareServedHtml(rawFile);
+            const content = prepareServedHtml(rawFile, cleanPath);
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
             return res.end(content);
           }
@@ -396,7 +396,7 @@ function createKairaMiddleware(rootDir: string) {
       if (safeHtmlFile && fs.existsSync(safeHtmlFile)) {
         const rawFile = fs.readFileSync(safeHtmlFile, 'utf-8');
         if (isValidAppPageHtml(rawFile, cleanPath)) {
-          const content = prepareServedHtml(rawFile);
+          const content = prepareServedHtml(rawFile, cleanPath);
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
           return res.end(content);
         }
@@ -405,7 +405,7 @@ function createKairaMiddleware(rootDir: string) {
       if (rawUrl.startsWith('/watch/')) {
         const watchTemplate = path.join(publicPath, 'watch', 'heart-of-the-beast-2026', 'index.html');
         if (fs.existsSync(watchTemplate)) {
-          const content = prepareServedHtml(fs.readFileSync(watchTemplate, 'utf-8'));
+          const content = prepareServedHtml(fs.readFileSync(watchTemplate, 'utf-8'), rawUrl);
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
           return res.end(content);
         }
@@ -432,7 +432,7 @@ function createKairaMiddleware(rootDir: string) {
               }
               pageHtml = pageHtml.replace(/<script[^>]*src="\/_next\/static\/chunks\/[^"]+"[^>]*><\/script>/g, '');
               pageHtml = pageHtml.replace(/<script[^>]*src="https:\/\/static\.cloudflareinsights\.com\/[^"]+"[^>]*><\/script>/g, '');
-              pageHtml = prepareServedHtml(pageHtml);
+              pageHtml = prepareServedHtml(pageHtml, cleanPath);
 
               res.setHeader('Content-Type', 'text/html; charset=utf-8');
               return res.end(pageHtml);

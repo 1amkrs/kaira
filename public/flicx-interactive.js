@@ -8453,7 +8453,7 @@
 
     // Snapshot initial DOM cards once so /anime AND static GitHub Pages /discover filter & sort instantaneously
     if (!grid.__kairaInitialCards) {
-      grid.__kairaInitialCards = Array.from(grid.querySelectorAll(':scope > li')).map((li, idx) => {
+      grid.__kairaInitialCards = Array.from(grid.querySelectorAll(':scope > li:not(.kaira-ad-grid-item)')).map((li, idx) => {
         const link = li.querySelector('a.card-link');
         const href = link?.getAttribute('href') || '';
         const kind = link?.getAttribute('data-kind') || (href.includes('/tv/') ? 'show' : 'movie');
@@ -8543,6 +8543,7 @@
         }
       }
       try { initWatchlist(); } catch {}
+      try { scheduleUxSafeAds(); } catch {}
     }
 
     async function fetchDiscoverResults() {
@@ -8620,6 +8621,7 @@
         }
         grid.setAttribute('aria-label', `${items.length} filtered titles`);
         try { initWatchlist(); } catch {}
+        try { scheduleUxSafeAds(); } catch {}
       } catch (err) {
         if (currentReq !== reqId) return;
         // Static GitHub Pages fallback: filter & sort initial DOM cards smoothly
@@ -8994,6 +8996,7 @@
           window.scrollTo({ top: 0, behavior: 'smooth' });
         };
       });
+      try { scheduleUxSafeAds(); } catch {}
     }
 
     function executeSearch(rawQuery) {
@@ -12894,6 +12897,7 @@
       grid.innerHTML = items.map(it => `<li>${renderPosterCardHtml(it, { defaultIsTv: it.kind === 'show' })}</li>`).join('');
     }
     try { initWatchlist(); } catch {}
+    try { scheduleUxSafeAds(); } catch {}
   }
 
   function buildFallbackDocumentForDynamicRoute(dynRoute) {
@@ -13244,6 +13248,443 @@
     });
   }
 
+  // --- UX-Safe AdSense Orchestrator (Options 1, 3, and 4) ---
+  const DEFAULT_ADSENSE_CLIENT = 'ca-pub-9047551447187712';
+  const RAIL_AD_ROUTES = new Set(['/', '/movies', '/tv']);
+  const FEED_AD_ROUTES = new Set([
+    '/discover',
+    '/search',
+    '/4k',
+    '/just-added',
+    '/anime',
+    '/malayalam',
+    '/awards',
+    '/collections',
+  ]);
+  const FEED_AD_PREFIXES = ['/genres/', '/collection/', '/studio/'];
+  let adScheduleTimer = null;
+  let adIntersectionObserver = null;
+
+  function ensureUxSafeAdStyles() {
+    if (document.getElementById('kaira-ux-ads-style')) return;
+    const style = document.createElement('style');
+    style.id = 'kaira-ux-ads-style';
+    style.textContent = `
+      .kaira-ad-slot-host,
+      .kaira-ad-grid-item {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .kaira-ad-grid-item {
+        grid-column: 1 / -1;
+      }
+      .kaira-ad-wrap {
+        width: 100%;
+        margin: 22px auto;
+        padding: 12px 16px 14px;
+        border-radius: 18px;
+        background: rgba(255, 255, 255, 0.032);
+        border: 1px solid rgba(255, 255, 255, 0.085);
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        overflow: hidden;
+        transition: opacity 0.2s ease;
+      }
+      .kaira-ad-grid-item .kaira-ad-wrap {
+        margin: 12px 0;
+      }
+      .kaira-ad-label {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 8px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: rgba(255, 255, 255, 0.42);
+        user-select: none;
+      }
+      .kaira-ad-body {
+        min-height: 90px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      @media (max-width: 640px) {
+        .kaira-ad-wrap {
+          padding: 10px 12px 12px;
+          border-radius: 14px;
+          margin: 16px auto;
+        }
+        .kaira-ad-body {
+          min-height: 50px;
+        }
+      }
+      .kaira-ad-slot-host.kaira-ad-collapsed,
+      .kaira-ad-grid-item.kaira-ad-collapsed,
+      .kaira-ad-wrap.kaira-ad-collapsed {
+        display: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        height: 0 !important;
+        min-height: 0 !important;
+        border: 0 !important;
+        overflow: hidden !important;
+      }
+      body.kaira-watching .kaira-ad-slot-host,
+      body.kaira-watching .kaira-ad-grid-item,
+      body.kaira-watching ins.adsbygoogle,
+      body.kaira-watching .google-auto-placed {
+        display: none !important;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function sanitizeNumericSlotId(val) {
+    const clean = typeof val === 'string' ? val.trim() : String(val || '').trim();
+    return /^\d+$/.test(clean) ? clean : '';
+  }
+
+  function getUxSafeAdConfig() {
+    let runtimeCfg = {};
+    try {
+      if (window.__KAIRA_ADS_CONFIG__ && typeof window.__KAIRA_ADS_CONFIG__ === 'object') {
+        runtimeCfg = window.__KAIRA_ADS_CONFIG__;
+      }
+    } catch {}
+
+    let localCfg = {};
+    try {
+      const raw = localStorage.getItem('kaira:ads-config');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') localCfg = parsed;
+      }
+    } catch {}
+
+    const rawClient = (typeof localCfg.client === 'string' && localCfg.client.trim()) ||
+      (typeof runtimeCfg.client === 'string' && runtimeCfg.client.trim()) ||
+      DEFAULT_ADSENSE_CLIENT;
+
+    const railMeta = document.querySelector('meta[name="kaira-adsense-rail-slot"]')?.getAttribute('content') || '';
+    const feedMeta = document.querySelector('meta[name="kaira-adsense-feed-slot"]')?.getAttribute('content') || '';
+
+    const railSlot = sanitizeNumericSlotId(localCfg.railSlot || runtimeCfg.railSlot || railMeta);
+    const feedSlot = sanitizeNumericSlotId(localCfg.feedSlot || runtimeCfg.feedSlot || feedMeta);
+
+    return {
+      client: rawClient,
+      railSlot,
+      feedSlot,
+    };
+  }
+
+  function isUxWatchRoute(pathname) {
+    const clean = normalizeRoutePath(pathname || window.location.pathname || '/');
+    return clean === '/watch' || clean.startsWith('/watch/');
+  }
+
+  function getUxSafeAdPlacement(pathname, cfg) {
+    const clean = normalizeRoutePath(pathname || window.location.pathname || '/');
+    if (isUxWatchRoute(clean)) return { kind: 'none', slot: '' };
+    if (RAIL_AD_ROUTES.has(clean)) {
+      return cfg.railSlot ? { kind: 'rail', slot: cfg.railSlot } : { kind: 'none', slot: '' };
+    }
+    const isFeed = FEED_AD_ROUTES.has(clean) || FEED_AD_PREFIXES.some(prefix => clean.startsWith(prefix));
+    if (isFeed) {
+      return cfg.feedSlot ? { kind: 'feed', slot: cfg.feedSlot } : { kind: 'none', slot: '' };
+    }
+    return { kind: 'none', slot: '' };
+  }
+
+  function clearUxSafeAdSlots(rootEl) {
+    const scope = rootEl || document;
+    scope.querySelectorAll('.kaira-ad-slot-host, .kaira-ad-grid-item').forEach(el => {
+      if (el.__kairaAdObserver) {
+        try { el.__kairaAdObserver.disconnect(); } catch {}
+      }
+      if (el.__kairaAdTimeout) {
+        clearTimeout(el.__kairaAdTimeout);
+      }
+      el.remove();
+    });
+  }
+
+  function clearStrayAutoAdsOnWatch() {
+    document.querySelectorAll('ins.adsbygoogle, .google-auto-placed, script[data-kaira-adsense="true"]').forEach(el => el.remove());
+  }
+
+  let watchAdGuardObserver = null;
+  function ensureWatchAdGuard(enabled) {
+    if (!enabled) {
+      if (watchAdGuardObserver) {
+        watchAdGuardObserver.disconnect();
+        watchAdGuardObserver = null;
+      }
+      return;
+    }
+    clearStrayAutoAdsOnWatch();
+    if (!watchAdGuardObserver && typeof MutationObserver !== 'undefined' && document.body) {
+      watchAdGuardObserver = new MutationObserver(() => {
+        if (isUxWatchRoute() || document.body.classList.contains('kaira-watching')) {
+          clearStrayAutoAdsOnWatch();
+        }
+      });
+      watchAdGuardObserver.observe(document.body, { childList: true });
+    }
+  }
+
+  function ensureAdSenseScriptLoaded(clientId) {
+    if (isUxWatchRoute()) return;
+    if (document.querySelector('script[src*="pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"]')) return;
+    const script = document.createElement('script');
+    script.async = true;
+    script.crossOrigin = 'anonymous';
+    script.dataset.kairaAdsense = 'true';
+    script.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(clientId)}`;
+    (document.head || document.documentElement).appendChild(script);
+  }
+
+  function collapseAdContainer(hostEl) {
+    if (!hostEl) return;
+    hostEl.classList.add('kaira-ad-collapsed');
+    hostEl.setAttribute('aria-hidden', 'true');
+    const wrap = hostEl.querySelector('.kaira-ad-wrap');
+    if (wrap) wrap.classList.add('kaira-ad-collapsed');
+  }
+
+  function hasPopulatedAdContent(insEl) {
+    if (!insEl) return false;
+    const status = (insEl.getAttribute('data-ad-status') || '').toLowerCase();
+    if (status === 'unfilled') return false;
+    if (status === 'filled') return true;
+    return Boolean(insEl.querySelector('iframe') && insEl.getBoundingClientRect().height > 10);
+  }
+
+  function observeAdSlotStatus(hostEl, insEl) {
+    if (!hostEl || !insEl) return;
+
+    const evaluateStatus = () => {
+      const status = (insEl.getAttribute('data-ad-status') || '').toLowerCase();
+      if (status === 'unfilled') {
+        collapseAdContainer(hostEl);
+      } else if (status === 'filled') {
+        hostEl.classList.remove('kaira-ad-collapsed');
+        hostEl.removeAttribute('aria-hidden');
+        if (hostEl.__kairaAdTimeout) {
+          clearTimeout(hostEl.__kairaAdTimeout);
+          hostEl.__kairaAdTimeout = null;
+        }
+      }
+    };
+
+    if (typeof MutationObserver !== 'undefined') {
+      const mo = new MutationObserver(evaluateStatus);
+      mo.observe(insEl, { attributes: true, attributeFilter: ['data-ad-status'] });
+      hostEl.__kairaAdObserver = mo;
+    }
+
+    hostEl.__kairaAdTimeout = setTimeout(() => {
+      if (!hostEl.isConnected) return;
+      if (!hasPopulatedAdContent(insEl)) {
+        collapseAdContainer(hostEl);
+      }
+    }, 6500);
+  }
+
+  function triggerAdPush(hostEl, insEl, clientId) {
+    if (!hostEl || !insEl || insEl.dataset.kairaPushed === '1') return;
+    if (isUxWatchRoute() || document.body.classList.contains('kaira-watching')) {
+      collapseAdContainer(hostEl);
+      return;
+    }
+    insEl.dataset.kairaPushed = '1';
+    ensureAdSenseScriptLoaded(clientId);
+
+    const pushAd = () => {
+      if (!hostEl.isConnected || isUxWatchRoute()) return;
+      try {
+        (window.adsbygoogle = window.adsbygoogle || []).push({});
+      } catch {
+        collapseAdContainer(hostEl);
+      }
+    };
+
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(pushAd, { timeout: 1200 });
+    } else {
+      setTimeout(pushAd, 80);
+    }
+  }
+
+  function createAdSlotElement(zoneKey, clientId, slotId, options) {
+    const opts = options || {};
+    const tag = opts.asListItem ? 'li' : 'div';
+    const hostEl = document.createElement(tag);
+    hostEl.className = opts.asListItem ? 'kaira-ad-grid-item' : 'kaira-ad-slot-host';
+    if (!opts.asListItem && opts.useShellGutter !== false) {
+      hostEl.className += ' shell gutter';
+    }
+    hostEl.dataset.kairaAdZone = zoneKey;
+    hostEl.dataset.kairaAdSlot = slotId;
+
+    const wrap = document.createElement('aside');
+    wrap.className = 'kaira-ad-wrap';
+    wrap.setAttribute('aria-label', 'Sponsored content');
+
+    const label = document.createElement('div');
+    label.className = 'kaira-ad-label';
+    label.innerHTML = '<span>Sponsored</span>';
+
+    const body = document.createElement('div');
+    body.className = 'kaira-ad-body';
+
+    const ins = document.createElement('ins');
+    ins.className = 'adsbygoogle';
+    ins.style.display = 'block';
+    ins.style.width = '100%';
+    ins.setAttribute('data-ad-client', clientId);
+    ins.setAttribute('data-ad-slot', slotId);
+    ins.setAttribute('data-ad-format', 'auto');
+    ins.setAttribute('data-full-width-responsive', 'true');
+
+    body.appendChild(ins);
+    wrap.appendChild(label);
+    wrap.appendChild(body);
+    hostEl.appendChild(wrap);
+
+    observeAdSlotStatus(hostEl, ins);
+
+    if (typeof IntersectionObserver !== 'undefined') {
+      if (!adIntersectionObserver) {
+        adIntersectionObserver = new IntersectionObserver((entries) => {
+          entries.forEach((entry) => {
+            if (!entry.isIntersecting) return;
+            const target = entry.target;
+            adIntersectionObserver.unobserve(target);
+            const targetIns = target.querySelector('ins.adsbygoogle');
+            if (targetIns) {
+              triggerAdPush(target, targetIns, target.dataset.kairaAdClient || clientId);
+            }
+          });
+        }, { rootMargin: '320px 0px' });
+      }
+      hostEl.dataset.kairaAdClient = clientId;
+      adIntersectionObserver.observe(hostEl);
+    } else {
+      triggerAdPush(hostEl, ins, clientId);
+    }
+
+    return hostEl;
+  }
+
+  function mountUxSafeAds() {
+    ensureUxSafeAdStyles();
+    const main = document.querySelector('main') || document.body;
+
+    if (isUxWatchRoute() || document.body.classList.contains('kaira-watching')) {
+      clearUxSafeAdSlots(document);
+      ensureWatchAdGuard(true);
+      return;
+    }
+    ensureWatchAdGuard(false);
+
+    const cfg = getUxSafeAdConfig();
+    const placement = getUxSafeAdPlacement(window.location.pathname, cfg);
+    if (placement.kind === 'none' || !placement.slot) {
+      clearUxSafeAdSlots(document);
+      return;
+    }
+
+    if (placement.kind === 'rail') {
+      // Clear any non-rail slots (e.g., feed remnants) before checking rail targets
+      main.querySelectorAll('.kaira-ad-grid-item, .kaira-ad-slot-host[data-kaira-ad-zone="feed"]').forEach(el => el.remove());
+
+      const railSections = Array.from(main.querySelectorAll('section.section')).filter(sec => {
+        if (sec.closest('.hero')) return false;
+        return Boolean(sec.querySelector('.rail'));
+      });
+      if (railSections.length < 3) return;
+
+      const targets = [
+        { zone: 'rail-1', afterEl: railSections[2] },
+      ];
+      if (railSections.length >= 8) {
+        targets.push({ zone: 'rail-2', afterEl: railSections[6] });
+      } else {
+        main.querySelectorAll('.kaira-ad-slot-host[data-kaira-ad-zone="rail-2"]').forEach(el => el.remove());
+      }
+
+      targets.forEach(({ zone, afterEl }) => {
+        if (!afterEl || !afterEl.parentNode) return;
+        const existing = main.querySelector(`.kaira-ad-slot-host[data-kaira-ad-zone="${zone}"]`);
+        if (existing && existing.dataset.kairaAdSlot === placement.slot && existing.previousElementSibling === afterEl) {
+          return;
+        }
+        if (existing) existing.remove();
+        const slotEl = createAdSlotElement(zone, cfg.client, placement.slot, { useShellGutter: true });
+        afterEl.insertAdjacentElement('afterend', slotEl);
+      });
+      return;
+    }
+
+    if (placement.kind === 'feed') {
+      main.querySelectorAll('.kaira-ad-slot-host[data-kaira-ad-zone^="rail-"]').forEach(el => el.remove());
+
+      const grids = Array.from(main.querySelectorAll('ul.film-grid, .film-grid'));
+      const primaryGrid = grids.find(g => g.querySelectorAll(':scope > li:not(.kaira-ad-grid-item)').length > 0) || grids[0];
+      if (!primaryGrid) {
+        // Fallback for empty search / collection states: clean single host at bottom of main container
+        const fallbackParent = main.querySelector('.shell.gutter') || main;
+        const existingFallback = main.querySelector('.kaira-ad-slot-host[data-kaira-ad-zone="feed"]');
+        if (existingFallback && existingFallback.dataset.kairaAdSlot === placement.slot) return;
+        clearUxSafeAdSlots(main);
+        const slotEl = createAdSlotElement('feed', cfg.client, placement.slot, { useShellGutter: fallbackParent === main });
+        fallbackParent.appendChild(slotEl);
+        return;
+      }
+
+      const cards = Array.from(primaryGrid.querySelectorAll(':scope > li:not(.kaira-ad-grid-item)'));
+      if (cards.length === 0) {
+        clearUxSafeAdSlots(main);
+        return;
+      }
+
+      if (cards.length >= 18) {
+        main.querySelectorAll('.kaira-ad-slot-host[data-kaira-ad-zone="feed"]').forEach(el => el.remove());
+        const anchorCard = cards[17];
+        const existingItem = primaryGrid.querySelector('.kaira-ad-grid-item[data-kaira-ad-zone="feed"]');
+        if (existingItem && existingItem.dataset.kairaAdSlot === placement.slot && existingItem.previousElementSibling === anchorCard) {
+          return;
+        }
+        if (existingItem) existingItem.remove();
+        const itemEl = createAdSlotElement('feed', cfg.client, placement.slot, { asListItem: true });
+        anchorCard.insertAdjacentElement('afterend', itemEl);
+      } else {
+        main.querySelectorAll('.kaira-ad-grid-item[data-kaira-ad-zone="feed"]').forEach(el => el.remove());
+        const existingAfter = main.querySelector('.kaira-ad-slot-host[data-kaira-ad-zone="feed"]');
+        if (existingAfter && existingAfter.dataset.kairaAdSlot === placement.slot && existingAfter.previousElementSibling === primaryGrid) {
+          return;
+        }
+        if (existingAfter) existingAfter.remove();
+        const postEl = createAdSlotElement('feed', cfg.client, placement.slot, { useShellGutter: false });
+        primaryGrid.insertAdjacentElement('afterend', postEl);
+      }
+    }
+  }
+
+  function scheduleUxSafeAds() {
+    if (adScheduleTimer) clearTimeout(adScheduleTimer);
+    adScheduleTimer = setTimeout(() => {
+      adScheduleTimer = null;
+      try { mountUxSafeAds(); } catch (e) { console.error('UX ads init error', e); }
+    }, 50);
+  }
+
   function reinitPageFeatures() {
     try { rewriteProxyImagesInDom(document); } catch (e) {}
     try { applyLiquidChromeAttributes(); } catch (e) {}
@@ -13262,6 +13703,7 @@
     try { initSearchPage(); } catch (e) { console.error(e); }
     try { initAnimatedLogoHover(); } catch (e) { console.error(e); }
     try { initBackToTopButton(); } catch (e) { console.error(e); }
+    try { scheduleUxSafeAds(); } catch (e) { console.error(e); }
   }
 
   let transitionsInitialized = false;
@@ -13444,6 +13886,7 @@
     try { initBackToTopButton(); } catch (e) { console.error('BackToTop error', e); }
     try { initPageTransitions(); } catch (e) { console.error('PageTransitions error', e); }
     try { warmPrimaryNavRoutes(); } catch {}
+    try { scheduleUxSafeAds(); } catch (e) { console.error('UXAds error', e); }
 
     if (typeof initialDynamicHydrate === 'function') {
       initialDynamicHydrate();

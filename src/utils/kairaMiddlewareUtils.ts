@@ -255,9 +255,10 @@ const KAIRA_HOME_LOGO_HTML =
 
 /**
  * Strips unused Next.js preload links that trigger console warnings, cleans leftover
- * "Flicx" branding strings in visible copy, and ensures the interactive runtime script is injected.
+ * "Flicx" branding strings in visible copy, applies route-aware AdSense exclusion on
+ * /watch/* pages, and ensures the interactive runtime script is injected.
  */
-export function prepareServedHtml(html: string): string {
+export function prepareServedHtml(html: string, routePath = '/'): string {
   let out = html;
   // Remove unused preloaded Next.js chunk link tag that causes console warnings on every page
   out = out.replace(/<link[^>]*rel=["']preload["'][^>]*href=["']\/_next\/static\/chunks\/3bep5nso12chb\.js["'][^>]*\/?>/gi, '');
@@ -277,10 +278,16 @@ export function prepareServedHtml(html: string): string {
   out = out.replace(/Watch on Flicx/g, 'Watch on Kaira');
   out = out.replace(/https:\/\/fli\.cx\/opengraph-image(?:\?[^"'\s<>\\]*)?/gi, '/brand/og-image.png');
   out = out.replace(/<link[^>]*rel=["']alternate["'][^>]*href=["']https:\/\/fli\.cx\/feed\.xml["'][^>]*\/?>/gi, '');
-  if (!out.includes('pagead2.googlesyndication.com/pagead/js/adsbygoogle.js')) {
+
+  const normalizedPath = `/${String(routePath || '/').replace(/^\/+/, '').toLowerCase()}`;
+  const isWatchPage = normalizedPath === '/watch' || normalizedPath.startsWith('/watch/');
+  if (isWatchPage) {
+    out = out.replace(/<script[^>]*src="https:\/\/pagead2\.googlesyndication\.com\/pagead\/js\/adsbygoogle\.js[^"]*"[^>]*><\/script>/gi, '');
+  } else if (!out.includes('pagead2.googlesyndication.com/pagead/js/adsbygoogle.js')) {
+    const client = (process.env.VITE_ADSENSE_CLIENT || '').trim() || 'ca-pub-9047551447187712';
     out = out.replace(
       '</head>',
-      '<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9047551447187712" crossorigin="anonymous"></script></head>'
+      `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${client}" crossorigin="anonymous"></script></head>`
     );
   }
   if (!out.includes('flicx-interactive.js')) {

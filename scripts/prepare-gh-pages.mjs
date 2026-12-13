@@ -16,6 +16,9 @@ function normalizeBasePath(raw) {
 
 const basePath = normalizeBasePath(process.env.VITE_BASE_PATH || process.env.BASE_PATH || '/');
 const apiProxyBase = String(process.env.VITE_API_PROXY_URL || process.env.KAIRA_API_PROXY_URL || '').trim().replace(/\/$/, '');
+const adSenseClient = String(process.env.VITE_ADSENSE_CLIENT || process.env.KAIRA_ADSENSE_CLIENT || 'ca-pub-9047551447187712').trim();
+const adSenseRailSlot = String(process.env.VITE_ADSENSE_RAIL_SLOT || process.env.KAIRA_ADSENSE_RAIL_SLOT || '').trim();
+const adSenseFeedSlot = String(process.env.VITE_ADSENSE_FEED_SLOT || process.env.KAIRA_ADSENSE_FEED_SLOT || '').trim();
 const interactiveJsPath = path.resolve(process.cwd(), 'public', 'flicx-interactive.js');
 
 function prepareMinifiedRuntimeScript() {
@@ -86,11 +89,19 @@ function injectRuntimeConfig(html, base, proxyBase) {
       `<script>window.__KAIRA_API_PROXY__=${JSON.stringify(proxyBase)};</script></head>`
     );
   }
+  if (!out.includes('__KAIRA_ADS_CONFIG__') && (adSenseRailSlot || adSenseFeedSlot || adSenseClient !== 'ca-pub-9047551447187712')) {
+    const adsCfg = { client: adSenseClient, railSlot: adSenseRailSlot, feedSlot: adSenseFeedSlot };
+    out = out.replace(
+      '</head>',
+      `<script>window.__KAIRA_ADS_CONFIG__=${JSON.stringify(adsCfg)};</script></head>`
+    );
+  }
   return out;
 }
 
-function prepareStaticHtml(html, base) {
+function prepareStaticHtml(html, base, filePath = '') {
   let out = html;
+  const isWatchHtml = /[\\/]watch[\\/]/i.test(String(filePath));
   // Remove unused Next.js preload chunk warning
   out = out.replace(
     /<link[^>]*rel=["']preload["'][^>]*href=["']\/_next\/static\/chunks\/3bep5nso12chb\.js["'][^>]*\/?>/gi,
@@ -117,11 +128,13 @@ function prepareStaticHtml(html, base) {
   out = out.replace(/Watch on Flicx/g, 'Watch on Kaira');
   out = out.replace(/https:\/\/fli\.cx\/opengraph-image(?:\?[^"'\s<>\\]*)?/gi, '/brand/og-image.png');
   out = out.replace(/<link[^>]*rel=["']alternate["'][^>]*href=["']https:\/\/fli\.cx\/feed\.xml["'][^>]*\/?>/gi, '');
-  // Ensure Google AdSense script is included in <head>
-  if (!out.includes('pagead2.googlesyndication.com/pagead/js/adsbygoogle.js')) {
+  // Include Google AdSense script only on non-watch pages (Option 4: strict Watch-player exclusion)
+  if (isWatchHtml) {
+    out = out.replace(/<script[^>]*pagead2\.googlesyndication\.com\/pagead\/js\/adsbygoogle\.js[^>]*><\/script>/gi, '');
+  } else if (!out.includes('pagead2.googlesyndication.com/pagead/js/adsbygoogle.js')) {
     out = out.replace(
       '</head>',
-      '<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9047551447187712" crossorigin="anonymous"></script></head>'
+      `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(adSenseClient)}" crossorigin="anonymous"></script></head>`
     );
   }
   // Ensure interactive runtime script is injected and cache-busted per build
@@ -485,7 +498,7 @@ async function run() {
   const htmlFiles = walkHtmlFiles(distDir);
   for (const filePath of htmlFiles) {
     const raw = fs.readFileSync(filePath, 'utf-8');
-    const processed = prepareStaticHtml(raw, basePath);
+    const processed = prepareStaticHtml(raw, basePath, filePath);
     fs.writeFileSync(filePath, processed, 'utf-8');
   }
 
