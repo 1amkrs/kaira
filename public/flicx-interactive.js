@@ -13250,7 +13250,8 @@
 
   // --- UX-Safe AdSense Orchestrator (Options 1, 3, and 4) ---
   const DEFAULT_ADSENSE_CLIENT = 'ca-pub-9047551447187712';
-  const DEFAULT_ADSENSE_DISPLAY_SLOT = '3972799248';
+  const DEFAULT_ADSENSE_RAIL_SLOT = '5944356465';
+  const DEFAULT_ADSENSE_FEED_SLOT = '3972799248';
   const RAIL_AD_ROUTES = new Set(['/', '/movies', '/tv']);
   const FEED_AD_ROUTES = new Set([
     '/discover',
@@ -13379,13 +13380,13 @@
         ? localCfg.railSlot
         : 'railSlot' in runtimeCfg
           ? runtimeCfg.railSlot
-          : railMeta || DEFAULT_ADSENSE_DISPLAY_SLOT;
+          : railMeta || DEFAULT_ADSENSE_RAIL_SLOT;
     const rawFeed =
       'feedSlot' in localCfg
         ? localCfg.feedSlot
         : 'feedSlot' in runtimeCfg
           ? runtimeCfg.feedSlot
-          : feedMeta || DEFAULT_ADSENSE_DISPLAY_SLOT;
+          : feedMeta || DEFAULT_ADSENSE_FEED_SLOT;
 
     const railSlot = sanitizeNumericSlotId(rawRail);
     const feedSlot = sanitizeNumericSlotId(rawFeed);

@@ -17,10 +17,11 @@ function normalizeBasePath(raw) {
 const basePath = normalizeBasePath(process.env.VITE_BASE_PATH || process.env.BASE_PATH || '/');
 const apiProxyBase = String(process.env.VITE_API_PROXY_URL || process.env.KAIRA_API_PROXY_URL || '').trim().replace(/\/$/, '');
 const DEFAULT_ADSENSE_CLIENT = 'ca-pub-9047551447187712';
-const DEFAULT_ADSENSE_DISPLAY_SLOT = '3972799248';
+const DEFAULT_ADSENSE_RAIL_SLOT = '5944356465';
+const DEFAULT_ADSENSE_FEED_SLOT = '3972799248';
 const adSenseClient = String(process.env.VITE_ADSENSE_CLIENT || process.env.KAIRA_ADSENSE_CLIENT || DEFAULT_ADSENSE_CLIENT).trim();
-const adSenseRailSlot = String(process.env.VITE_ADSENSE_RAIL_SLOT || process.env.KAIRA_ADSENSE_RAIL_SLOT || DEFAULT_ADSENSE_DISPLAY_SLOT).trim();
-const adSenseFeedSlot = String(process.env.VITE_ADSENSE_FEED_SLOT || process.env.KAIRA_ADSENSE_FEED_SLOT || DEFAULT_ADSENSE_DISPLAY_SLOT).trim();
+const adSenseRailSlot = String(process.env.VITE_ADSENSE_RAIL_SLOT || process.env.KAIRA_ADSENSE_RAIL_SLOT || DEFAULT_ADSENSE_RAIL_SLOT).trim();
+const adSenseFeedSlot = String(process.env.VITE_ADSENSE_FEED_SLOT || process.env.KAIRA_ADSENSE_FEED_SLOT || DEFAULT_ADSENSE_FEED_SLOT).trim();
 const interactiveJsPath = path.resolve(process.cwd(), 'public', 'flicx-interactive.js');
 
 function prepareMinifiedRuntimeScript() {

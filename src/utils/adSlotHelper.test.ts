@@ -14,10 +14,10 @@ test('isWatchRoutePath strictly excludes watch routes across root and /kaira/ su
   assert.equal(isWatchRoutePath('/kaira/movies', '/kaira/'), false);
 });
 
-test('resolveAdConfig defaults to built-in disp-2 slot, validates numeric slots, preserves default client, and accepts localStorage override', () => {
+test('resolveAdConfig defaults to built-in disp-1/disp-2 slots, validates numeric slots, preserves default client, and accepts localStorage override', () => {
   const defaults = resolveAdConfig(null, null);
   assert.equal(defaults.client, 'ca-pub-9047551447187712');
-  assert.equal(defaults.railSlot, '3972799248');
+  assert.equal(defaults.railSlot, '5944356465');
   assert.equal(defaults.feedSlot, '3972799248');
 
   const valid = resolveAdConfig({ railSlot: '1234567890', feedSlot: 'bad-slot' });

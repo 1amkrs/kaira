@@ -10,7 +10,8 @@ export interface AdPlacementDecision {
 }
 
 const DEFAULT_ADSENSE_CLIENT = 'ca-pub-9047551447187712';
-const DEFAULT_ADSENSE_DISPLAY_SLOT = '3972799248';
+const DEFAULT_ADSENSE_RAIL_SLOT = '5944356465';
+const DEFAULT_ADSENSE_FEED_SLOT = '3972799248';
 
 function sanitizeSlotId(raw: unknown): string {
   const s = String(raw || '').trim();
@@ -57,13 +58,13 @@ export function resolveAdConfig(
       ? stored.railSlot
       : windowConfig && 'railSlot' in windowConfig
         ? windowConfig.railSlot
-        : DEFAULT_ADSENSE_DISPLAY_SLOT;
+        : DEFAULT_ADSENSE_RAIL_SLOT;
   const rawFeedSlot =
     stored && 'feedSlot' in stored
       ? stored.feedSlot
       : windowConfig && 'feedSlot' in windowConfig
         ? windowConfig.feedSlot
-        : DEFAULT_ADSENSE_DISPLAY_SLOT;
+        : DEFAULT_ADSENSE_FEED_SLOT;
 
   return {
     client: sanitizeClientId(stored?.client ?? windowConfig?.client),
