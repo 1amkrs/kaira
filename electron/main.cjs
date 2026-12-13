@@ -22,65 +22,176 @@ app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
 
 let mainWindow = null;
 let ambientProcess = null;
-let selfDebridProcess = null;
+let selfDebridInstance = null;
+let selfDebridStarting = null;
+let desktopAppServer = null;
 
 const AMBIENT_DIR = process.platform === 'win32'
   ? 'D:\\Personal Projects\\Ambient Bedroom lIghts'
   : '/opt/tvos/ambient';
 
-const SELF_DEBRID_DIR = process.platform === 'win32'
-  ? 'D:\\Personal Projects\\Self-debrid\\self-debrid'
-  : '/opt/tvos/self-debrid';
+const SELF_DEBRID_PORT = Number(process.env.SELF_DEBRID_PORT || 8081);
 
-function startSelfDebrid() {
-  if (selfDebridProcess) return;
+async function startSelfDebrid() {
+  if (selfDebridInstance) return selfDebridInstance;
+  if (selfDebridStarting) return selfDebridStarting;
 
-  const pythonExec = process.platform === 'win32'
-    ? (fs.existsSync(path.join(SELF_DEBRID_DIR, '.venv', 'Scripts', 'python.exe'))
-        ? path.join(SELF_DEBRID_DIR, '.venv', 'Scripts', 'python.exe')
-        : 'python')
-    : (fs.existsSync(path.join(SELF_DEBRID_DIR, '.venv', 'bin', 'python3'))
-        ? path.join(SELF_DEBRID_DIR, '.venv', 'bin', 'python3')
-        : 'python3');
-
-  const mainPy = path.join(SELF_DEBRID_DIR, 'main.py');
-  if (!fs.existsSync(mainPy)) {
-    console.log('[Electron Main] Self-debrid main.py not found at:', mainPy);
-    return;
+  const modulePath = path.join(__dirname, '..', 'server', 'self-debrid.mjs');
+  if (!fs.existsSync(modulePath)) {
+    console.warn('[Electron Main] Self-Debrid module not found at:', modulePath);
+    return null;
   }
 
-  try {
-    console.log(`[Electron Main] 🚀 Auto-starting Self-Debrid backend using: ${pythonExec}`);
-    selfDebridProcess = spawn(pythonExec, ['main.py'], {
-      cwd: SELF_DEBRID_DIR,
-      detached: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+  selfDebridStarting = (async () => {
+    try {
+      const mod = await import(url.pathToFileURL(modulePath).href);
+      const cacheDir = path.join(app.getPath('userData'), 'self-debrid-cache');
+      const inst = mod.createSelfDebridServer({ cacheDir });
+      const started = await new Promise((resolve, reject) => {
+        const onError = (err) => {
+          if (err && err.code === 'EADDRINUSE') {
+            console.log(`[Electron Main] Self-Debrid port ${SELF_DEBRID_PORT} already active externally.`);
+            resolve(false);
+            return;
+          }
+          reject(err);
+        };
+        inst.server.once('error', onError);
+        inst.server.listen(SELF_DEBRID_PORT, '127.0.0.1', () => {
+          inst.server.removeListener('error', onError);
+          console.log(`[Electron Main] Embedded Self-Debrid WebTorrent server listening on http://127.0.0.1:${SELF_DEBRID_PORT}`);
+          resolve(true);
+        });
+      });
 
-    selfDebridProcess.stdout.on('data', (data) => {
-      console.log(`[Self-Debrid] ${data.toString().trim()}`);
-    });
+      if (!started) {
+        try { await inst.close(); } catch {}
+        return null;
+      }
+      selfDebridInstance = inst;
+      return inst;
+    } catch (err) {
+      console.warn('[Electron Main] Failed to start embedded Self-Debrid:', err?.message || err);
+      return null;
+    } finally {
+      selfDebridStarting = null;
+    }
+  })();
 
-    selfDebridProcess.stderr.on('data', (data) => {
-      console.warn(`[Self-Debrid stderr] ${data.toString().trim()}`);
-    });
-
-    selfDebridProcess.on('exit', (code, signal) => {
-      console.log(`[Self-Debrid] Process exited with code ${code}, signal: ${signal}`);
-      selfDebridProcess = null;
-    });
-  } catch (err) {
-    console.warn('[Electron Main] Failed to auto-start Self-Debrid:', err.message);
-  }
+  return selfDebridStarting;
 }
 
 function stopSelfDebrid() {
-  if (selfDebridProcess) {
+  if (selfDebridInstance) {
+    const inst = selfDebridInstance;
+    selfDebridInstance = null;
     try {
-      console.log('[Electron Main] 🛑 Stopping Self-Debrid backend process');
-      selfDebridProcess.kill();
-    } catch (e) {}
-    selfDebridProcess = null;
+      console.log('[Electron Main] Stopping embedded Self-Debrid server');
+      inst.close().catch(() => {});
+    } catch {}
+  }
+}
+
+function resolveDesktopDistDir() {
+  const candidates = [
+    path.join(__dirname, '../dist'),
+    path.join(process.cwd(), 'dist'),
+    '/opt/tvos/dist',
+  ];
+  return candidates.find((p) => fs.existsSync(path.join(p, 'index.html'))) || candidates[0];
+}
+
+function startDesktopStaticServer() {
+  if (desktopAppServer) {
+    const addr = desktopAppServer.address();
+    if (addr && typeof addr.port === 'number') {
+      return Promise.resolve(`http://127.0.0.1:${addr.port}`);
+    }
+  }
+  const distDir = resolveDesktopDistDir();
+  const mimeTypes = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.svg': 'image/svg+xml',
+    '.woff2': 'font/woff2',
+    '.ico': 'image/x-icon',
+    '.txt': 'text/plain; charset=utf-8',
+  };
+
+  return new Promise((resolve) => {
+    const srv = http.createServer((req, res) => {
+      try {
+        const reqPath = decodeURIComponent((req.url || '/').split('?')[0]);
+        const clean = reqPath.replace(/^\/+/, '').replace(/\/+$/, '');
+        if (!clean) {
+          return serveHtmlWithSelfDebrid(path.join(distDir, 'index.html'), res);
+        }
+        const safeRel = path.normalize(clean).replace(/^(\.\.(\/|\\|$))+/, '');
+        const cands = [
+          path.join(distDir, safeRel),
+          path.join(distDir, safeRel, 'index.html'),
+          path.join(distDir, `${safeRel}.html`),
+        ];
+        if (clean.startsWith('watch/')) {
+          cands.push(path.join(distDir, 'watch', 'heart-of-the-beast-2026', 'index.html'));
+        }
+        cands.push(path.join(distDir, 'index.html'));
+
+        const hit = cands.find((p) => p.startsWith(distDir) && fs.existsSync(p) && fs.statSync(p).isFile());
+        if (!hit) {
+          res.writeHead(404, { 'Content-Type': 'text/plain' });
+          return res.end('Not Found');
+        }
+        if (hit.endsWith('.html')) {
+          return serveHtmlWithSelfDebrid(hit, res);
+        }
+        const ext = path.extname(hit).toLowerCase();
+        res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'application/octet-stream' });
+        fs.createReadStream(hit).pipe(res);
+      } catch {
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+        res.end('Internal Error');
+      }
+    });
+
+    function serveHtmlWithSelfDebrid(filePath, res) {
+      fs.readFile(filePath, 'utf-8', (err, html) => {
+        if (err) {
+          res.writeHead(404, { 'Content-Type': 'text/plain' });
+          return res.end('Not Found');
+        }
+        let out = html;
+        if (!out.includes('__KAIRA_SELF_DEBRID__')) {
+          out = out.replace(
+            '</head>',
+            `<script>window.__KAIRA_SELF_DEBRID__="http://127.0.0.1:${SELF_DEBRID_PORT}";</script></head>`
+          );
+        }
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(out);
+      });
+    }
+
+    srv.listen(0, '127.0.0.1', () => {
+      desktopAppServer = srv;
+      const addr = srv.address();
+      const baseUrl = `http://127.0.0.1:${addr.port}`;
+      console.log(`[Electron Main] Desktop static server serving ${distDir} at ${baseUrl}`);
+      resolve(baseUrl);
+    });
+  });
+}
+
+function stopDesktopStaticServer() {
+  if (desktopAppServer) {
+    try { desktopAppServer.close(); } catch {}
+    desktopAppServer = null;
   }
 }
 
@@ -184,20 +295,21 @@ function setupUblockEngine() {
 // ==============================================================================
 // 3. Main Window Initialization
 // ==============================================================================
-function createMainWindow() {
+async function createMainWindow() {
   const primaryDisplay = screen.getPrimaryDisplay() || (screen.getAllDisplays() && screen.getAllDisplays()[0]);
   const { x, y, width, height } = primaryDisplay ? primaryDisplay.bounds : { x: 0, y: 0, width: 1920, height: 1080 };
 
-  const isKioskMode = process.env.NODE_ENV === 'production' || process.platform === 'linux';
+  const isLinuxAppliance = process.platform === 'linux' && process.env.KAIRA_DESKTOP_WINDOW !== '1';
+  const winWidth = isLinuxAppliance ? width : Math.min(1440, Math.round(width * 0.88));
+  const winHeight = isLinuxAppliance ? height : Math.min(900, Math.round(height * 0.88));
 
   mainWindow = new BrowserWindow({
-    x: x,
-    y: y,
-    width: width,
-    height: height,
-    fullscreen: true,
-    kiosk: isKioskMode,
-    frame: false,
+    ...(isLinuxAppliance ? { x, y } : {}),
+    width: winWidth,
+    height: winHeight,
+    fullscreen: isLinuxAppliance,
+    kiosk: isLinuxAppliance,
+    frame: !isLinuxAppliance,
     autoHideMenuBar: true,
     backgroundColor: '#0a0a0c',
     show: true,
@@ -210,7 +322,11 @@ function createMainWindow() {
     },
   });
 
-  mainWindow.maximize();
+  if (isLinuxAppliance) {
+    mainWindow.maximize();
+  } else {
+    mainWindow.center();
+  }
   mainWindow.show();
   mainWindow.focus();
 
@@ -234,7 +350,7 @@ function createMainWindow() {
   const isDev = process.env.NODE_ENV === 'development';
 
   if (isDev) {
-    const devUrl = 'http://localhost:5173';
+    const devUrl = 'http://localhost:3000';
     const loadDev = () => {
       mainWindow.loadURL(devUrl).catch(() => {
         console.log('[Electron Main] Waiting for Vite dev server...');
@@ -243,14 +359,9 @@ function createMainWindow() {
     };
     loadDev();
   } else {
-    const possiblePaths = [
-      path.join(__dirname, '../dist/index.html'),
-      path.join(process.cwd(), 'dist/index.html'),
-      '/opt/tvos/dist/index.html',
-    ];
-    const indexPath = possiblePaths.find((p) => fs.existsSync(p)) || possiblePaths[0];
-    console.log('[Electron Main] 📺 Loading TV OS Shell UI from:', indexPath);
-    mainWindow.loadFile(indexPath).catch((err) => {
+    const appOrigin = await startDesktopStaticServer();
+    console.log('[Electron Main] 📺 Loading Kaira Desktop UI from:', appOrigin);
+    mainWindow.loadURL(`${appOrigin}/`).catch((err) => {
       console.error('[Electron Main] 🚨 Error loading UI:', err);
     });
   }
@@ -707,17 +818,21 @@ ipcMain.handle('media-control', async (event, { action, value }) => {
 });
 
 // Self-Debrid IPC Handlers
-// Self-Debrid IPC Handlers
 ipcMain.handle('get-self-debrid-status', async () => {
   return {
-    running: selfDebridProcess !== null,
-    pid: selfDebridProcess ? selfDebridProcess.pid : null,
+    running: selfDebridInstance !== null,
+    port: SELF_DEBRID_PORT,
+    url: `http://127.0.0.1:${SELF_DEBRID_PORT}`,
   };
 });
 
 ipcMain.handle('start-self-debrid', async () => {
-  startSelfDebrid();
-  return { success: true, running: selfDebridProcess !== null };
+  await startSelfDebrid();
+  return {
+    success: true,
+    running: selfDebridInstance !== null,
+    url: `http://127.0.0.1:${SELF_DEBRID_PORT}`,
+  };
 });
 
 ipcMain.handle('stop-self-debrid', async () => {
@@ -1084,9 +1199,9 @@ ipcMain.handle('get-remote-server-info', async () => {
 });
 
 // App Lifecycle
-app.whenReady().then(() => {
-  createMainWindow();
-  startSelfDebrid();
+app.whenReady().then(async () => {
+  await startSelfDebrid();
+  await createMainWindow();
   startRemoteServer();
 
   app.on('activate', () => {
@@ -1097,11 +1212,13 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   stopSelfDebrid();
   stopRemoteServer();
+  stopDesktopStaticServer();
 });
 
 app.on('window-all-closed', () => {
   stopSelfDebrid();
   stopRemoteServer();
+  stopDesktopStaticServer();
   if (ambientProcess) {
     try {
       ambientProcess.kill();

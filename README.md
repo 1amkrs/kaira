@@ -121,11 +121,12 @@ Kaira X Flicx/
 | `npm run build` | Build Vite production bundle and run `scripts/prepare-gh-pages.mjs` |
 | `npm run build:pages` | Alias for `vite build && node scripts/prepare-gh-pages.mjs` |
 | `npm run preview` | Serve built `dist/` locally on `0.0.0.0:3000` via Vite preview |
+| `npm run self-debrid` | Start the standalone WebTorrent Self-Debrid server (`:8081`) for Torrentio HTTP/HLS streaming |
 | `npm run lint` | Run TypeScript type-checking (`tsc --noEmit`) |
-| `npm test` | Run `tests/player.test.js` (`node --test`) and all TypeScript `.test.ts` suites via `tsx` |
-| `npm run electron:dev` | Launch Vite + Electron together in development mode |
-| `npm run electron:build` | Build static assets and launch Electron in production mode |
-| `npm start` | Start Electron in production mode |
+| `npm test` | Run `tests/player.test.js`, `server/selfDebrid.test.mjs`, and all TypeScript `.test.ts` suites via `tsx` |
+| `npm run electron:dev` | Launch Vite + Electron together with embedded Self-Debrid (`:8081`) in development mode |
+| `npm run electron:build` | Build static assets and launch Electron desktop app with built-in Self-Debrid (`:8081`) |
+| `npm start` | Start Electron desktop app with built-in Self-Debrid (`:8081`) in production mode |
 | `npm run build:x86_64` / `build:iso` | Build x86_64 TV OS image (`./os/build/build-iso.py`) |
 | `npm run build:arm64` / `build:pi` | Build Raspberry Pi ARM64 image (`./os/build/build-arm64-pi.sh`) |
 | `npm run run:vm` | Boot/test built OS image in VM (`./os/build/build-vm.sh`) |
