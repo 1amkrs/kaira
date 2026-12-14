@@ -15,6 +15,7 @@ import {
   getVideoMimeType,
   isBrowserNativeVideoFile,
   rankTorrentioStreams,
+  pickFfmpegAudioStreamIndex,
   buildCorsHeaders,
 } from './selfDebridUtils.mjs';
 
@@ -211,6 +212,7 @@ export function createSelfDebridServer(options = {}) {
     const type = parsedUrl.searchParams.get('type') === 'series' ? 'series' : 'movie';
     const season = parsedUrl.searchParams.get('s');
     const episode = parsedUrl.searchParams.get('e');
+    const preferredLang = String(parsedUrl.searchParams.get('lang') || 'en').trim().toLowerCase() || 'en';
 
     if (!/^tt\d+$/i.test(imdbId)) {
       return sendJson(res, 400, { error: 'Valid imdbId (tt...) is required' });
@@ -238,23 +240,35 @@ export function createSelfDebridServer(options = {}) {
       const ranked = rankTorrentioStreams(data?.streams, {
         hasFfmpeg: Boolean(ffmpegBin),
         limit: 8,
+        preferredLang,
       });
 
       const origin = getRequestOrigin(req);
       const { cached_hashes } = buildCacheInventory();
-      const sources = ranked.map((item) => {
+      const labelCounts = new Map();
+      const sources = ranked.map((item, idx) => {
         const isCached = Boolean(cached_hashes[item.infoHash]?.completed);
+        const sizeLabel = item.sizeGb > 0 ? ` (${item.sizeGb.toFixed(1)} GB)` : '';
+        const baseName = `Torrentio${isCached ? ' ⚡' : ''}${sizeLabel}`;
+        const dedupNameKey = `${baseName}:${item.quality}`;
+        const count = (labelCounts.get(dedupNameKey) || 0) + 1;
+        labelCounts.set(dedupNameKey, count);
+        const displayName = count > 1 || !sizeLabel ? `${baseName} #${count > 1 ? count : idx + 1}` : baseName;
         const query = [
           item.fileIdx !== undefined ? `file=${item.fileIdx}` : '',
           'audio=aac&transcode=1',
+          `lang=${encodeURIComponent(preferredLang)}`,
+          item.isMultiAudio ? 'multiaudio=1' : '',
         ].filter(Boolean).join('&');
         return {
-          name: `Torrentio${isCached ? ' ⚡' : ''} ${item.quality}`,
+          name: displayName,
           title: item.title,
           infoHash: item.infoHash,
           fileIdx: item.fileIdx,
           quality: item.quality,
           seeders: item.seeders,
+          sizeGb: item.sizeGb,
+          multiAudio: Boolean(item.isMultiAudio),
           cached: isCached,
           kind: 'mp4',
           src: `${origin}/stream/${item.infoHash}?${query}`,
@@ -290,7 +304,57 @@ export function createSelfDebridServer(options = {}) {
     }
   }
 
-  function streamWithFfmpeg(req, res, file, startSeconds) {
+  async function probePreferredAudioIndex(file, preferredLang) {
+    if (!ffmpegBin || !preferredLang || preferredLang === 'auto') return 0;
+    const diskPath = path.join(cacheDir, file.path || '');
+    const useDiskFile = Boolean(file.path && fs.existsSync(diskPath) && fs.statSync(diskPath).size >= 512 * 1024);
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let stderrText = '';
+      const ff = spawn(ffmpegBin, ['-hide_banner', '-i', useDiskFile ? diskPath : 'pipe:0'], {
+        stdio: [useDiskFile ? 'ignore' : 'pipe', 'ignore', 'pipe'],
+      });
+      let probeStream = null;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (probeStream) {
+          try { probeStream.destroy(); } catch {}
+        }
+        try { ff.kill('SIGKILL'); } catch {}
+        resolve(pickFfmpegAudioStreamIndex(stderrText, preferredLang));
+      };
+
+      const timer = setTimeout(done, 1800);
+      ff.stderr.on('data', (chunk) => {
+        stderrText += chunk.toString('utf8');
+        if (stderrText.length > 65536) {
+          stderrText = stderrText.slice(0, 65536);
+        }
+      });
+      ff.on('close', done);
+      ff.on('error', done);
+
+      if (!useDiskFile) {
+        try {
+          ff.stdin.on('error', () => {});
+          const probeEnd = Math.max(0, Math.min(Number(file.length) || 2 * 1024 * 1024, 2 * 1024 * 1024) - 1);
+          probeStream = file.createReadStream({ start: 0, end: probeEnd });
+          probeStream.on('error', done);
+          probeStream.pipe(ff.stdin);
+        } catch {
+          done();
+        }
+      }
+    });
+  }
+
+  async function streamWithFfmpeg(req, res, file, startSeconds, preferredLang = 'en') {
+    const audioIdx = await probePreferredAudioIndex(file, preferredLang);
+    if (req.destroyed || req.socket?.destroyed) return;
+
     const args = [];
     if (startSeconds > 0) {
       args.push('-ss', String(startSeconds));
@@ -298,7 +362,7 @@ export function createSelfDebridServer(options = {}) {
     args.push(
       '-i', 'pipe:0',
       '-map', '0:v:0?',
-      '-map', '0:a:0?',
+      '-map', `0:a:${audioIdx}?`,
       '-c:v', 'copy',
       '-c:a', 'aac',
       '-ac', '2',
@@ -366,11 +430,13 @@ export function createSelfDebridServer(options = {}) {
 
     const transcode = parsedUrl.searchParams.get('transcode') === '1';
     const startSec = Math.max(0, Number(parsedUrl.searchParams.get('start')) || 0);
+    const preferredLang = String(parsedUrl.searchParams.get('lang') || 'en').trim().toLowerCase() || 'en';
+    const multiAudio = parsedUrl.searchParams.get('multiaudio') === '1';
     const nativeContainer = isBrowserNativeVideoFile(file.name);
 
-    // Transcode non-native containers (.mkv/.avi) or explicit start seeks when ffmpeg is installed
-    if (ffmpegBin && ((!nativeContainer && transcode) || startSec > 0)) {
-      return streamWithFfmpeg(req, res, file, startSec);
+    // Transcode non-native containers (.mkv/.avi), explicit seeks, or foreign-first multi-audio files when ffmpeg is installed
+    if (ffmpegBin && ((!nativeContainer && transcode) || startSec > 0 || (multiAudio && transcode && preferredLang !== 'auto'))) {
+      return streamWithFfmpeg(req, res, file, startSec, preferredLang);
     }
 
     const totalSize = Number(file.length) || 0;

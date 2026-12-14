@@ -795,7 +795,9 @@
     const pushServer = (srv) => {
       if (!srv || !srv.name || !srv.src) return;
       const normalized = { ...srv, name: srv.name === 'Flicx' ? 'Kaira' : srv.name };
-      const key = `${normalized.name.toLowerCase()}:${normalized.kind || 'hls'}`;
+      const key = srv.isSelfDebrid
+        ? `sd:${srv.src}`
+        : `${normalized.name.toLowerCase()}:${normalized.quality || ''}:${normalized.kind || 'hls'}`;
       if (seenNames.has(key)) return;
       seenNames.add(key);
       serverList.push(normalized);
@@ -993,15 +995,16 @@
     return '';
   }
 
-  async function fetchTorrentioSelfDebridStreams(imdbId, isShow, seasonNum, episodeNum) {
+  async function fetchTorrentioSelfDebridStreams(imdbId, isShow, seasonNum, episodeNum, preferredLang = 'en') {
     const cleanImdb = String(imdbId || '').trim();
     if (!/^tt\d+$/i.test(cleanImdb)) return [];
     const selfUrl = await probeSelfDebridServer();
     if (!selfUrl) return [];
 
-    // 1. Prefer server-side /resolve?imdbId=... (pre-ranked & cache-aware)
+    const cleanLang = String(preferredLang || 'en').trim().toLowerCase() || 'en';
+    // 1. Prefer server-side /resolve?imdbId=... (pre-ranked & balanced 4K/1080P & language-aware)
     const mediaType = isShow ? 'series' : 'movie';
-    const resolveParams = new URLSearchParams({ imdbId: cleanImdb, type: mediaType });
+    const resolveParams = new URLSearchParams({ imdbId: cleanImdb, type: mediaType, lang: cleanLang });
     if (isShow) {
       resolveParams.set('s', String(Math.max(1, Number(seasonNum) || 1)));
       resolveParams.set('e', String(Math.max(1, Number(episodeNum) || 1)));
@@ -1043,23 +1046,64 @@
       if (!tRes.ok) return [];
       const tData = await tRes.json();
       const raw = Array.isArray(tData?.streams) ? tData.streams : [];
-      const valid = raw
+      const wantEn = cleanLang === 'en' || cleanLang === 'eng';
+      const parsed = raw
         .filter(s => s && /^[a-f0-9]{40}$/i.test(String(s.infoHash || '').trim()) && !/invalid.*apikey/i.test(`${s.name || ''} ${s.title || ''}`))
-        .slice(0, 8);
-      return valid.map((s) => {
-        const hash = String(s.infoHash).trim().toLowerCase();
-        const combined = `${s.name || ''} ${s.title || ''}`;
-        const qMatch = combined.match(/\b(2160p|4K|1080p|720p|480p)\b/i);
-        const quality = qMatch ? (qMatch[1].toUpperCase() === '2160P' ? '4K' : qMatch[1].toUpperCase()) : 'HD';
+        .map((s) => {
+          const hash = String(s.infoHash).trim().toLowerCase();
+          const combined = `${s.name || ''} ${s.title || ''}`;
+          const qMatch = combined.match(/\b(2160p|4K|UHD|1080p|720p|480p)\b/i);
+          const qRaw = qMatch ? qMatch[1].toUpperCase() : '';
+          const quality = (qRaw === '2160P' || qRaw === '4K' || qRaw === 'UHD') ? '4K' : (qRaw || 'HD');
+          const seedM = combined.match(/👤\s*(\d+)/);
+          const seeders = seedM ? parseInt(seedM[1], 10) : 0;
+          const sizeM = combined.match(/💾\s*([\d.]+)\s*(GB|MB)/i);
+          const sizeGb = sizeM ? parseFloat(sizeM[1]) * (sizeM[2].toUpperCase() === 'MB' ? 1 / 1024 : 1) : 0;
+          const hasEng = /🇬🇧|🇺🇸|\b(eng|english)\b|\ben\//i.test(combined);
+          const hasForeign = /🇷🇺|🇺🇦|🇮🇹|🇫🇷|🇪🇸|🇩🇪|🇵🇹|🇧🇷|🇮🇳|\b(rus|ita|vff|truefrench|spa|castellano|latino|hindi|multi|rutracker|rutor|ilcorsaronero)\b|[\u0400-\u04FF]/i.test(combined);
+          const isForeignOnly = wantEn && hasForeign && !hasEng;
+          const isMultiAudio = /🇬🇧\s*\/|multi|dual|dub\s*\+|\b(?:ita|cz|rus)[\s./-]en/i.test(combined);
+          let sc = 0;
+          if (quality === '4K') sc -= 22;
+          else if (quality === '1080P') sc -= 21;
+          else if (quality === '720P') sc -= 8;
+          sc -= Math.min(35, Math.floor(seeders / 5));
+          if (seeders === 0) sc += 50;
+          else if (seeders < 5) sc += 28;
+          else if (seeders < 15) sc += 10;
+          if (sizeGb > 24) sc += 15;
+          if (wantEn && hasForeign) sc += isForeignOnly ? 200 : 40;
+          return { s, hash, quality, seeders, sizeGb, isForeignOnly, isMultiAudio, sc };
+        });
+      const pool = (wantEn && parsed.some(x => !x.isForeignOnly)) ? parsed.filter(x => !x.isForeignOnly) : parsed;
+      pool.sort((a, b) => a.sc - b.sc);
+      const picked = [];
+      const seen = new Set();
+      const pushItem = (x) => { if (!seen.has(x.hash)) { seen.add(x.hash); picked.push(x); } };
+      pool.filter(x => x.quality === '4K').slice(0, 4).forEach(pushItem);
+      pool.filter(x => x.quality === '1080P').slice(0, 4).forEach(pushItem);
+      pool.forEach(x => { if (picked.length < 8) pushItem(x); });
+      picked.sort((a, b) => a.sc - b.sc);
+      const labelCounts = new Map();
+      return picked.slice(0, 8).map((item, idx) => {
+        const sizeLabel = item.sizeGb > 0 ? ` (${item.sizeGb.toFixed(1)} GB)` : '';
+        const baseName = `Torrentio ⚡${sizeLabel}`;
+        const labelKey = `${baseName}:${item.quality}`;
+        const count = (labelCounts.get(labelKey) || 0) + 1;
+        labelCounts.set(labelKey, count);
+        const displayName = count > 1 || !sizeLabel ? `${baseName} #${count > 1 ? count : idx + 1}` : baseName;
         const qParams = [
-          Number.isInteger(Number(s.fileIdx)) ? `file=${Number(s.fileIdx)}` : '',
+          Number.isInteger(Number(item.s.fileIdx)) ? `file=${Number(item.s.fileIdx)}` : '',
           'audio=aac&transcode=1',
+          `lang=${encodeURIComponent(cleanLang)}`,
+          item.isMultiAudio ? 'multiaudio=1' : '',
         ].filter(Boolean).join('&');
         return {
-          name: `Torrentio ⚡ ${quality}`,
-          quality,
+          name: displayName,
+          quality: item.quality,
+          seeders: item.seeders,
           kind: 'mp4',
-          src: `${selfUrl}/stream/${hash}?${qParams}`,
+          src: `${selfUrl}/stream/${item.hash}?${qParams}`,
           group: 'dedicated',
           steady: true,
           verifiedLive: true,
@@ -1071,7 +1115,7 @@
     }
   }
 
-  async function resolveStreamSources(imdbId, isShow, seasonNum, episodeNum, onBackgroundRefine) {
+  async function resolveStreamSources(imdbId, isShow, seasonNum, episodeNum, onBackgroundRefine, preferredLang = 'en') {
     const priorityMode = getStreamPriorityMode();
     const embedFallbacks = buildEmbedFallbackServers(imdbId, isShow, seasonNum, episodeNum);
 
@@ -1089,7 +1133,7 @@
 
     // 1. Auto-query Self-Debrid (:8081 / VPS) + Torrentio and any installed Stremio/Debrid addons in parallel
     const [selfDebridStreams, addonStreams] = await Promise.all([
-      fetchTorrentioSelfDebridStreams(imdbId, isShow, seasonNum, episodeNum).catch(() => []),
+      fetchTorrentioSelfDebridStreams(imdbId, isShow, seasonNum, episodeNum, preferredLang).catch(() => []),
       fetchStremioAddonStreams(imdbId, isShow, seasonNum, episodeNum).catch(() => []),
     ]);
     const addonDirect = addonStreams.filter(s => s.kind !== 'embed');
@@ -2431,11 +2475,19 @@
           return;
         }
 
+        const originText = [
+          titleInfo.country,
+          titleInfo.language,
+          Array.isArray(titleInfo.genres) ? titleInfo.genres.join(' ') : '',
+        ].filter(Boolean).join(' ');
+        const isNonEnglishOrigin = isAnimeRoute || /\b(india|japan|korea|south korea|france|spain|italy|germany|russia|china|hong kong|taiwan|thailand|indonesia|turkey|brazil|mexico|iran|malayalam|hindi|tamil|telugu|korean|japanese|french|spanish|italian)\b/i.test(originText);
+        const preferredLang = isNonEnglishOrigin ? 'auto' : 'en';
+
         let activePlayerHandle = null;
         const serverList = await resolveStreamSources(imdbId, isShow, season, episode, (refinedList) => {
           if (sessionId !== activeWatchSessionId || !activePlayerHandle) return;
           activePlayerHandle.updateServers(refinedList);
-        });
+        }, preferredLang);
         if (sessionId !== activeWatchSessionId) return;
 
         if (serverList.length === 0) {
@@ -2447,7 +2499,7 @@
           return;
         }
 
-        activePlayerHandle = renderPlayer(titleInfo, serverList, isShow, season, episode, imdbId, backUrl);
+        activePlayerHandle = renderPlayer(titleInfo, serverList, isShow, season, episode, imdbId, backUrl, preferredLang);
       } catch (err) {
         if (sessionId !== activeWatchSessionId) return;
         renderPlayerError('Playback error', 'Something went wrong while loading this stream.', withBasePath('/'));
@@ -2457,7 +2509,7 @@
     loadAndRender();
 
     // 5. Render Apple TV / tvOS Style Video Player with Cast, Real Subtitles, Info & Chapters
-    function renderPlayer(titleInfo, initialServers, isShow, seasonNum, episodeNum, imdbId, backUrl) {
+    function renderPlayer(titleInfo, initialServers, isShow, seasonNum, episodeNum, imdbId, backUrl, preferredLang = 'en') {
       let servers = Array.isArray(initialServers) ? [...initialServers] : [];
       if (sessionId !== activeWatchSessionId) return null;
 
@@ -3663,9 +3715,12 @@
         }
       }
 
-      function selectBestAudioTrackIndex(tracks) {
+      function selectBestAudioTrackIndex(tracks, preferredLang = 'en') {
         if (!Array.isArray(tracks) || tracks.length <= 1) return tracks && tracks.length === 1 ? 0 : -1;
         const navLang = (typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en').toLowerCase().split(/[-_]/)[0] || 'en';
+        const prefBase = preferredLang && preferredLang !== 'auto'
+          ? String(preferredLang).toLowerCase().split(/[-_]/)[0]
+          : navLang;
         const defaultTrack = tracks.find(t => Boolean(t && t.default));
         const defaultBase = defaultTrack && defaultTrack.lang ? String(defaultTrack.lang).toLowerCase().split(/[-_]/)[0] : '';
 
@@ -3698,10 +3753,9 @@
           if (!supported) sc -= 1000;
           if (isDesc) sc -= 400;
           if (isComm) sc -= 250;
-          if (defaultBase && langBase === defaultBase) sc += 120;
-          else if (!defaultBase && langBase === navLang) sc += 100;
-          else if (t.default) sc += 90;
-          else if (langBase === navLang) sc += 40;
+          if (langBase === prefBase) sc += 140;
+          else if (defaultBase && langBase === defaultBase) sc += 60;
+          else if (t.default) sc += 50;
           if (t.autoselect) sc += 10;
           if (chNum >= 6) sc += 50;
           else if (chNum >= 4) sc += 25;
@@ -4024,7 +4078,7 @@
                   kind: t.kind,
                   default: t.enabled
                 }));
-                const best = selectBestAudioTrackIndex(trackArr);
+                const best = selectBestAudioTrackIndex(trackArr, preferredLang);
                 if (best >= 0) {
                   for (let i = 0; i < videoEl.audioTracks.length; i++) {
                     videoEl.audioTracks[i].enabled = i === best;
@@ -4136,7 +4190,7 @@
               if (isDestroyed || token !== activeStreamToken) return;
               const tracks = data && Array.isArray(data.audioTracks) ? data.audioTracks : hls.audioTracks;
               if (Array.isArray(tracks) && tracks.length > 1) {
-                const bestAudioIdx = selectBestAudioTrackIndex(tracks);
+                const bestAudioIdx = selectBestAudioTrackIndex(tracks, preferredLang);
                 if (bestAudioIdx >= 0 && hls.audioTrack !== bestAudioIdx) {
                   hls.audioTrack = bestAudioIdx;
                 }

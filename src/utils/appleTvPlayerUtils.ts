@@ -223,10 +223,9 @@ export function selectBestAudioTrackIndex(
     if (!supported) score -= 1000;
     if (isDescriptive) score -= 400;
     if (isCommentary) score -= 250;
-    if (defaultBase && langBase === defaultBase) score += 120;
-    else if (!defaultBase && langBase === prefBase) score += 100;
-    else if (t?.default) score += 90;
-    else if (langBase === prefBase) score += 40;
+    if (langBase === prefBase) score += 140;
+    else if (defaultBase && langBase === defaultBase) score += 60;
+    else if (t?.default) score += 50;
     if (t?.autoselect) score += 10;
 
     if (chNum >= 6) score += 50;

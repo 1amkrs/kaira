@@ -86,4 +86,16 @@ test('selectBestAudioTrackIndex picks highest-fidelity playable audio track auto
     ]),
     1
   );
+  // Preferred English beats a foreign dub even if the foreign dub is tagged default
+  assert.equal(
+    selectBestAudioTrackIndex(
+      [
+        { name: 'Russian Dub', lang: 'ru', audioCodec: 'mp4a.40.2', channels: 6, default: true },
+        { name: 'English Original', lang: 'en', audioCodec: 'mp4a.40.2', channels: 2 },
+      ],
+      'en',
+      () => true
+    ),
+    1
+  );
 });
