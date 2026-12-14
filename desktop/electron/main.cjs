@@ -1,6 +1,12 @@
 const { app, BrowserWindow, ipcMain, screen, shell, globalShortcut, session } = require('electron');
 const Module = require('node:module');
 const path = require('path');
+const {
+  EMBED_AD_SHIELD_SCRIPT,
+  isEmbedOriginUrl,
+  shouldBlockAdRequest,
+  shouldAllowNavigation,
+} = require('./adBlocker.cjs');
 const os = require('os');
 const fs = require('fs');
 const http = require('http');
@@ -163,9 +169,47 @@ function startDesktopStaticServer() {
   };
 
   return new Promise((resolve) => {
-    const srv = http.createServer((req, res) => {
+    const proxyUpstream = async (targetUrl, referer, req, res, defaultCt) => {
       try {
-        const reqPath = decodeURIComponent((req.url || '/').split('?')[0]);
+        const upstreamRes = await fetch(targetUrl, {
+          method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+          headers: {
+            'User-Agent': 'Mozilla/5.0',
+            Referer: referer,
+          },
+          signal: AbortSignal.timeout(7000),
+        });
+        const buf = Buffer.from(await upstreamRes.arrayBuffer());
+        res.writeHead(upstreamRes.status, {
+          'Content-Type': upstreamRes.headers.get('content-type') || defaultCt,
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': upstreamRes.headers.get('cache-control') || 'no-store',
+        });
+        res.end(buf);
+      } catch (err) {
+        res.writeHead(502, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Access-Control-Allow-Origin': '*',
+        });
+        res.end(JSON.stringify({ error: err?.message || 'Upstream proxy error' }));
+      }
+    };
+
+    const srv = http.createServer(async (req, res) => {
+      try {
+        const rawReqUrl = req.url || '/';
+        if (rawReqUrl.startsWith('/api/introdb')) {
+          const qs = rawReqUrl.includes('?') ? rawReqUrl.slice(rawReqUrl.indexOf('?')) : '';
+          return await proxyUpstream(`https://api.introdb.app/segments${qs}`, 'https://introdb.app/', req, res, 'application/json');
+        }
+        if (rawReqUrl.startsWith('/api/')) {
+          return await proxyUpstream(`https://fli.cx${rawReqUrl}`, 'https://fli.cx/', req, res, 'application/json');
+        }
+        if (rawReqUrl.startsWith('/s/')) {
+          return await proxyUpstream(`https://s.fli.cx${rawReqUrl}`, 'https://fli.cx/', req, res, 'application/x-mpegurl');
+        }
+
+        const reqPath = decodeURIComponent(rawReqUrl.split('?')[0]);
         const clean = reqPath.replace(/^\/+/, '').replace(/\/+$/, '');
         if (!clean) {
           return serveHtmlWithSelfDebrid(path.join(distDir, 'index.html'), res);
@@ -252,53 +296,10 @@ const ublockConfig = {
   ],
 };
 
-const AD_BLOCK_DOMAINS = [
-  'doubleclick.net',
-  'googlesyndication.com',
-  'adservice.google.com',
-  'adnxs.com',
-  'popads.net',
-  'propellerads.com',
-  'adsterra.com',
-  'clickadu.com',
-  'exoclick.com',
-  'trafficjunky.com',
-  'mgid.com',
-  'outbrain.com',
-  'taboola.com',
-  'adcolony.com',
-  'unityads.unity3d.com',
-  'scorecardresearch.com',
-  'quantserve.com',
-  'zedo.com',
-  'rubiconproject.com',
-  'criteo.com',
-  'pubmatic.com',
-  'casalemedia.com',
-  'advertising.com',
-  'exponential.com',
-  'openx.net',
-  'adroll.com',
-  'revcontent.com',
-  'contextweb.com',
-  'bidswitch.net',
-  'smartadserver.com',
-  'adform.net',
-  'spotxchange.com',
-  'moatads.com',
-  'chartbeat.net',
-  'amazon-adsystem.com',
-  'servedby.flashtalking.com',
-  'serving-sys.com',
-  'imrworldwide.com',
-  'hotjar.com',
-  'segment.io',
-  'statcounter.com',
-  'histats.com',
-  'yandex.ru/ads',
-];
-
 function setupUblockEngine() {
+  if (session.defaultSession.__kairaUblockInstalled) return;
+  session.defaultSession.__kairaUblockInstalled = true;
+
   const filter = { urls: ['*://*/*'] };
 
   session.defaultSession.webRequest.onBeforeRequest(filter, (details, callback) => {
@@ -306,22 +307,11 @@ function setupUblockEngine() {
       return callback({ cancel: false });
     }
 
-    const url = details.url.toLowerCase();
-    const isAd = AD_BLOCK_DOMAINS.some((domain) => url.includes(domain));
-    const isAdPattern =
-      (url.includes('/ads/') ||
-        url.includes('/ad/') ||
-        url.includes('&ad_') ||
-        url.includes('?ad_') ||
-        url.includes('doubleclick') ||
-        url.includes('pagead') ||
-        url.includes('interstitial') ||
-        url.includes('prebid') ||
-        url.includes('googleads')) &&
-      !url.includes('youtube.com/watch') &&
-      !url.includes('youtube.com/embed');
-
-    if (isAd || isAdPattern) {
+    if (shouldBlockAdRequest({
+      url: details.url,
+      resourceType: details.resourceType,
+      referrer: details.referrer,
+    })) {
       ublockConfig.blockedCount++;
       return callback({ cancel: true });
     }
@@ -376,15 +366,42 @@ async function createMainWindow() {
 
   setupUblockEngine();
 
-  // Neutralize iframe/embed popup windows
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (ublockConfig.antiPopup) {
+  // Neutralize iframe/embed popup windows & hijack redirects
+  mainWindow.webContents.setWindowOpenHandler(({ url: openUrl, frameName }) => {
+    if (ublockConfig.antiPopup || shouldBlockAdRequest({ url: openUrl, resourceType: 'subFrame' })) {
       ublockConfig.blockedCount++;
-      console.log(`[uBlock Origin] 🛡️ Neutralized popup window: ${url}`);
+      console.log(`[uBlock Origin] 🛡️ Neutralized popup window: ${openUrl}`);
       return { action: 'deny' };
     }
-    shell.openExternal(url);
+    shell.openExternal(openUrl);
     return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('will-navigate', (event, navUrl) => {
+    if (!shouldAllowNavigation({ targetUrl: navUrl, isMainFrame: true })) {
+      ublockConfig.blockedCount++;
+      console.log(`[uBlock Origin] 🛡️ Blocked top-level navigation hijack: ${navUrl}`);
+      event.preventDefault();
+    }
+  });
+
+  mainWindow.webContents.on('will-frame-navigate', (details) => {
+    if (!shouldAllowNavigation({ targetUrl: details.url, isMainFrame: details.isMainFrame })) {
+      ublockConfig.blockedCount++;
+      console.log(`[uBlock Origin] 🛡️ Blocked frame ad navigation: ${details.url}`);
+      details.preventDefault();
+    }
+  });
+
+  mainWindow.webContents.on('did-frame-finish-load', (_event, isMainFrame, frameProcessId, frameRoutingId) => {
+    if (isMainFrame || !ublockConfig.enabled) return;
+    try {
+      const { webFrameMain } = require('electron');
+      const frame = webFrameMain.fromId(frameProcessId, frameRoutingId);
+      if (frame && isEmbedOriginUrl(frame.url)) {
+        frame.executeJavaScript(EMBED_AD_SHIELD_SCRIPT).catch(() => {});
+      }
+    } catch {}
   });
 
   mainWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL) => {

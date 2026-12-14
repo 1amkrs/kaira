@@ -134,16 +134,16 @@ export function buildEmbedFallbackServers(
         group: 'embed'
       },
       {
-        name: '2Embed',
+        name: 'VidLink',
         kind: 'embed',
-        src: `https://www.2embed.cc/embedtv/${enc}?s=${s}&e=${e}`,
+        src: `https://vidlink.pro/tv/${enc}/${s}/${e}`,
         quality: 'HD',
         group: 'embed'
       },
       {
-        name: 'VidLink',
+        name: '2Embed',
         kind: 'embed',
-        src: `https://vidlink.pro/tv/${enc}/${s}/${e}`,
+        src: `https://www.2embed.cc/embedtv/${enc}?s=${s}&e=${e}`,
         quality: 'HD',
         group: 'embed'
       }
@@ -159,16 +159,16 @@ export function buildEmbedFallbackServers(
       group: 'embed'
     },
     {
-      name: '2Embed',
+      name: 'VidLink',
       kind: 'embed',
-      src: `https://www.2embed.cc/embed/${enc}`,
+      src: `https://vidlink.pro/movie/${enc}`,
       quality: 'HD',
       group: 'embed'
     },
     {
-      name: 'VidLink',
+      name: '2Embed',
       kind: 'embed',
-      src: `https://vidlink.pro/movie/${enc}`,
+      src: `https://www.2embed.cc/embed/${enc}`,
       quality: 'HD',
       group: 'embed'
     }

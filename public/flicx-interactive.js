@@ -229,14 +229,14 @@
     if (isShow) {
       return [
         { name: 'VidFast', kind: 'embed', src: `https://vidfast.pro/tv/${enc}/${s}/${e}`, quality: 'HD', group: 'embed' },
-        { name: '2Embed', kind: 'embed', src: `https://www.2embed.cc/embedtv/${enc}?s=${s}&e=${e}`, quality: 'HD', group: 'embed' },
-        { name: 'VidLink', kind: 'embed', src: `https://vidlink.pro/tv/${enc}/${s}/${e}`, quality: 'HD', group: 'embed' }
+        { name: 'VidLink', kind: 'embed', src: `https://vidlink.pro/tv/${enc}/${s}/${e}`, quality: 'HD', group: 'embed' },
+        { name: '2Embed', kind: 'embed', src: `https://www.2embed.cc/embedtv/${enc}?s=${s}&e=${e}`, quality: 'HD', group: 'embed' }
       ];
     }
     return [
       { name: 'VidFast', kind: 'embed', src: `https://vidfast.pro/movie/${enc}`, quality: 'HD', group: 'embed' },
-      { name: '2Embed', kind: 'embed', src: `https://www.2embed.cc/embed/${enc}`, quality: 'HD', group: 'embed' },
-      { name: 'VidLink', kind: 'embed', src: `https://vidlink.pro/movie/${enc}`, quality: 'HD', group: 'embed' }
+      { name: 'VidLink', kind: 'embed', src: `https://vidlink.pro/movie/${enc}`, quality: 'HD', group: 'embed' },
+      { name: '2Embed', kind: 'embed', src: `https://www.2embed.cc/embed/${enc}`, quality: 'HD', group: 'embed' }
     ];
   }
 
@@ -2594,7 +2594,9 @@
             <span class="atv-pop-item-label">
               <span>${escapeHtml(srv.name)}</span>
               ${srv.quality ? `<span class="atv-pop-meta">${escapeHtml(srv.quality)}</span>` : ''}
-              ${srv.group === 'dedicated' ? '<span class="atv-pop-meta">Dedicated</span>' : ''}
+              ${srv.group === 'dedicated'
+                ? '<span class="atv-pop-meta">Ad-Free</span>'
+                : (srv.kind === 'embed' ? '<span class="atv-pop-meta">Embed</span>' : '')}
             </span>
             <span class="atv-pop-check" aria-hidden="true">${idx === activeIdx ? SERVER_CHECK_SVG : ''}</span>
           </button>
@@ -2715,6 +2717,11 @@
                       <div class="atv-pop-heading">SERVERS</div>
                       <div class="atv-pop-list">
                         ${buildServerMenuItemsHtml(servers, currentServerIndex)}
+                      </div>
+                      <div style="padding:0.45rem 0.75rem 0.2rem;font-size:0.68rem;line-height:1.35;color:rgba(255,255,255,0.52);border-top:1px solid rgba(255,255,255,0.08);margin-top:0.25rem;">
+                        ${typeof window !== 'undefined' && window.electronAPI
+                          ? 'Desktop AdBlock &amp; Popup Shield active.'
+                          : 'Dedicated sources are ad-free; embeds are blocked from ads in Kaira Desktop.'}
                       </div>
                     </div>
                   </div>
