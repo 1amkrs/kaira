@@ -10358,6 +10358,9 @@
       .atv-server-btn > .fx-server-name,
       .atv-server-btn > span {
         display: inline !important;
+        max-width: none !important;
+        font-size: inherit !important;
+        white-space: nowrap !important;
       }
       .atv-server-btn:hover {
         background: rgba(255, 255, 255, 0.18) !important;
@@ -10367,8 +10370,8 @@
       }
       .atv-server-qual {
         opacity: 0.8;
-        font-size: 0.78rem;
-        font-weight: 600;
+        font-size: 0.78rem !important;
+        font-weight: 600 !important;
       }
       .atv-status-pill {
         position: absolute;
@@ -10541,6 +10544,10 @@
         color: #991b1b !important;
       }
       .atv-server-popover {
+        width: min(312px, calc(100vw - 24px)) !important;
+        min-width: 248px !important;
+        max-width: min(312px, calc(100vw - 24px)) !important;
+        max-height: min(380px, calc(100dvh - 140px)) !important;
         top: calc(100% + 10px) !important;
         bottom: auto !important;
         right: 0 !important;
@@ -10552,7 +10559,8 @@
         transform: translate3d(0, 0, 0) scale(1);
       }
       .atv-pop-heading {
-        font-size: 11px;
+        font-size: 11px !important;
+        line-height: 1.2 !important;
         font-weight: 700;
         letter-spacing: 0.06em;
         text-transform: uppercase;
@@ -10567,21 +10575,22 @@
       }
       .atv-pop-item {
         width: 100%;
-        min-height: 36px;
-        padding: 8px 12px;
+        min-height: 36px !important;
+        padding: 8px 12px !important;
         border: none;
         border-radius: 10px;
         background: transparent;
         color: rgba(18, 18, 22, 0.86);
-        font-family: inherit;
-        font-size: 13.5px;
-        font-weight: 500;
+        font-family: inherit !important;
+        font-size: 13.5px !important;
+        line-height: 1.25 !important;
+        font-weight: 500 !important;
         text-align: left;
         cursor: pointer;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 0.6rem;
+        gap: 0.55rem !important;
         transition: background-color 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease, color 0.14s ease;
       }
       .atv-pop-item:hover {
@@ -10596,15 +10605,28 @@
         transform: scale(1.015);
       }
       .atv-pop-item-label {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.5rem;
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 0.45rem !important;
+        min-width: 0 !important;
+        flex: 1 1 auto !important;
+        white-space: nowrap !important;
+      }
+      .atv-pop-item-label > span:first-child {
         min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 13.5px !important;
+        line-height: 1.25 !important;
       }
       .atv-pop-meta {
-        font-size: 11px;
-        font-weight: 600;
+        font-size: 11px !important;
+        line-height: 1.15 !important;
+        font-weight: 600 !important;
         color: rgba(20, 20, 24, 0.54);
+        flex: none !important;
+        white-space: nowrap !important;
       }
       .atv-pop-check {
         display: inline-flex;
@@ -11807,7 +11829,7 @@
           align-items: center;
         }
         .atv-pop-item {
-          min-height: 42px;
+          min-height: 42px !important;
         }
         .atv-scrub-wrap {
           height: 30px;
