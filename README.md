@@ -51,10 +51,15 @@ A fast, installable streaming web app and 10-foot TV interface featuring an Appl
 Kaira X Flicx/
 ├── .github/workflows/
 │   ├── deploy.yml                     # Build & deploy static bundle to GitHub Pages
-│   └── firebase-hosting-merge.yml     # Build & deploy to Firebase Hosting (kaira-18941)
+│   ├── firebase-hosting-merge.yml     # Build & deploy to Firebase Hosting (kaira-18941)
+│   └── release-desktop.yml            # Package Windows .exe installer & publish GitHub Release
+├── desktop/                           # Standalone Kaira Electron desktop app + Self-Debrid (:8081)
+│   ├── build/                         # Windows app icon & packaging resources
+│   ├── electron/                      # Electron main & preload scripts (main.cjs, preload.cjs)
+│   ├── server/                        # Embedded WebTorrent Self-Debrid server & unit tests
+│   └── package.json                   # Isolated desktop dependencies & electron-builder config
 ├── docs/                              # TV OS architecture, OS build, screenshots, & recovery docs
 │   └── screenshots/                   # README showcase captures (home, discover, detail, player)
-├── electron/                          # Electron main & preload scripts (main.cjs, preload.cjs)
 ├── os/                                # Linux systemd, Cage/Wayland kiosk, & ISO/Pi build scripts
 ├── public/
 │   ├── brand/                         # PWA icons, animated SVG mark, OG preview assets
@@ -121,11 +126,13 @@ Kaira X Flicx/
 | `npm run build` | Build Vite production bundle and run `scripts/prepare-gh-pages.mjs` |
 | `npm run build:pages` | Alias for `vite build && node scripts/prepare-gh-pages.mjs` |
 | `npm run preview` | Serve built `dist/` locally on `0.0.0.0:3000` via Vite preview |
-| `npm run self-debrid` | Start the standalone WebTorrent Self-Debrid server (`:8081`) for Torrentio HTTP/HLS streaming |
+| `npm run self-debrid` | Start the standalone WebTorrent Self-Debrid server (`:8081`) from `desktop/server/` |
 | `npm run lint` | Run TypeScript type-checking (`tsc --noEmit`) |
-| `npm test` | Run `tests/player.test.js`, `server/selfDebrid.test.mjs`, and all TypeScript `.test.ts` suites via `tsx` |
+| `npm test` | Run `tests/player.test.js` and all TypeScript `.test.ts` suites via `tsx` |
+| `npm run test:desktop` | Run `desktop/server/selfDebrid.test.mjs` inside `desktop/` |
 | `npm run electron:dev` | Launch Vite + Electron together with embedded Self-Debrid (`:8081`) in development mode |
 | `npm run electron:build` | Build static assets and launch Electron desktop app with built-in Self-Debrid (`:8081`) |
+| `npm run desktop:dist` | Build web assets and package Windows NSIS & portable `.exe` installers into `desktop/release/` |
 | `npm start` | Start Electron desktop app with built-in Self-Debrid (`:8081`) in production mode |
 | `npm run build:x86_64` / `build:iso` | Build x86_64 TV OS image (`./os/build/build-iso.py`) |
 | `npm run build:arm64` / `build:pi` | Build Raspberry Pi ARM64 image (`./os/build/build-arm64-pi.sh`) |
@@ -139,7 +146,7 @@ Kaira X Flicx/
 | --- | --- |
 | `VITE_BASE_PATH` / `BASE_PATH` | Base URL path for assets, manifest, and SPA routing (`/` default, `/kaira/` for GitHub Pages) |
 | `VITE_API_PROXY_URL` / `KAIRA_API_PROXY_URL` | Public HTTPS origin of the Cloudflare Worker (`workers/kaira-api-proxy.js`) used by static builds (`window.__KAIRA_API_PROXY__`) |
-| `VITE_SELF_DEBRID_URL` / `KAIRA_SELF_DEBRID_URL` | Optional origin of your Self-Debrid WebTorrent server (`server/self-debrid.mjs` on `:8081` or VPS HTTPS domain) for automatic Torrentio playback (`window.__KAIRA_SELF_DEBRID__`) |
+| `VITE_SELF_DEBRID_URL` / `KAIRA_SELF_DEBRID_URL` | Optional origin of your Self-Debrid WebTorrent server (`desktop/server/self-debrid.mjs` on `:8081` or VPS HTTPS domain) for automatic Torrentio playback (`window.__KAIRA_SELF_DEBRID__`) |
 | `VITE_ADSENSE_CLIENT` / `VITE_ADSENSE_RAIL_SLOT` / `VITE_ADSENSE_FEED_SLOT` | Optional Google AdSense publisher ID and numeric slot IDs for below-the-fold home/movies/TV rail banners and browse/search in-feed units (strictly disabled on `/watch/*` player pages and auto-collapsed if unfilled) |
 | `ELECTRON_SKIP_BINARY_DOWNLOAD` | Set to `1` in headless CI environments to skip downloading Electron binaries |
 

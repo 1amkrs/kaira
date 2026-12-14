@@ -20,6 +20,9 @@ dist-ssr/
 
 # OS and ISO build artifacts & large images (1GB+ ISOs)
 build/
+!desktop/build/
+!desktop/build/**
+desktop/release/
 *.iso
 *.img
 *.qcow2

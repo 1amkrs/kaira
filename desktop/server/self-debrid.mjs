@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import WebTorrent from 'webtorrent';
 import parseRange from 'range-parser';
@@ -25,6 +26,8 @@ const DEFAULT_CACHE_DIR = path.resolve(
 const MAX_ACTIVE_TORRENTS = Math.max(2, Number(process.env.KAIRA_MAX_TORRENTS || 8));
 const TORRENT_READY_TIMEOUT_MS = Math.max(5000, Number(process.env.KAIRA_TORRENT_TIMEOUT_MS || 25000));
 
+const require = createRequire(import.meta.url);
+
 function detectBinary(binName, envOverride) {
   const candidate = (envOverride || '').trim() || binName;
   try {
@@ -33,6 +36,25 @@ function detectBinary(binName, envOverride) {
   } catch {
     return null;
   }
+}
+
+function detectFfmpegBinary(envOverride) {
+  const fromEnv = (envOverride || '').trim();
+  if (fromEnv && detectBinary('ffmpeg', fromEnv)) {
+    return fromEnv;
+  }
+  const fromPath = detectBinary('ffmpeg', '');
+  if (fromPath) return fromPath;
+  try {
+    const staticPath = require('ffmpeg-static');
+    if (typeof staticPath === 'string' && staticPath.trim()) {
+      const resolved = staticPath.replace('app.asar', 'app.asar.unpacked');
+      if (detectBinary('ffmpeg', resolved)) return resolved;
+    }
+  } catch {
+    // optional dependency not installed
+  }
+  return null;
 }
 
 function sendJson(res, statusCode, payload) {
@@ -58,7 +80,7 @@ export function createSelfDebridServer(options = {}) {
 
   const ffmpegBin = options.ffmpegBin !== undefined
     ? options.ffmpegBin
-    : detectBinary('ffmpeg', process.env.KAIRA_FFMPEG_PATH);
+    : detectFfmpegBinary(process.env.KAIRA_FFMPEG_PATH);
   const ffprobeBin = options.ffprobeBin !== undefined
     ? options.ffprobeBin
     : detectBinary('ffprobe', process.env.KAIRA_FFPROBE_PATH);

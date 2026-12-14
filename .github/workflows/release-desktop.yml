@@ -1,0 +1,77 @@
+name: Release Kaira Desktop
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'desktop/**'
+      - 'src/**'
+      - 'public/**'
+      - 'scripts/**'
+      - 'index.html'
+      - 'package.json'
+      - 'vite.config.ts'
+      - '.github/workflows/release-desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: 'release-desktop'
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: Build production web bundle
+        env:
+          VITE_API_PROXY_URL: ${{ vars.KAIRA_API_PROXY_URL }}
+          VITE_SELF_DEBRID_URL: ${{ vars.KAIRA_SELF_DEBRID_URL }}
+        run: npm run build:pages
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Run Self-Debrid unit tests
+        working-directory: desktop
+        run: npm test
+
+      - name: Package Windows installer and portable exe
+        working-directory: desktop
+        run: npm run dist:win
+
+      - name: Verify release artifacts
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path "desktop/release" -Filter "*.exe" -File
+          if (-not $files -or $files.Count -eq 0) {
+            throw "No .exe installer artifacts generated in desktop/release"
+          }
+          $files | Format-Table Name, Length
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-v1.0.${{ github.run_number }}
+          name: Kaira Desktop v1.0.${{ github.run_number }} (Windows)
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            desktop/release/*.exe
+            desktop/release/*.blockmap

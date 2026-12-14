@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, screen, shell, globalShortcut, session } = require('electron');
+const Module = require('node:module');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
@@ -26,24 +27,57 @@ let selfDebridInstance = null;
 let selfDebridStarting = null;
 let desktopAppServer = null;
 
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+}
+
 const AMBIENT_DIR = process.platform === 'win32'
   ? 'D:\\Personal Projects\\Ambient Bedroom lIghts'
   : '/opt/tvos/ambient';
 
+const isDev = process.env.NODE_ENV === 'development';
 const SELF_DEBRID_PORT = Number(process.env.SELF_DEBRID_PORT || 8081);
 
 async function startSelfDebrid() {
   if (selfDebridInstance) return selfDebridInstance;
   if (selfDebridStarting) return selfDebridStarting;
 
-  const modulePath = path.join(__dirname, '..', 'server', 'self-debrid.mjs');
-  if (!fs.existsSync(modulePath)) {
-    console.warn('[Electron Main] Self-Debrid module not found at:', modulePath);
+  const moduleCandidates = [
+    path.join(__dirname, '..', 'server', 'self-debrid.mjs'),
+    path.join(__dirname.replace('app.asar', 'app.asar.unpacked'), '..', 'server', 'self-debrid.mjs'),
+    path.join(process.cwd(), 'server', 'self-debrid.mjs'),
+  ];
+  const modulePath = moduleCandidates.find((p) => fs.existsSync(p));
+  if (!modulePath) {
+    console.warn('[Electron Main] Self-Debrid module not found. Checked:', moduleCandidates.join(', '));
     return null;
   }
 
   selfDebridStarting = (async () => {
     try {
+      // fs-native-extensions ships a native N-API addon that crashes Electron 34's V8/BoringSSL process;
+      // random-access-file cleanly falls back to Node's built-in fs when it throws MODULE_NOT_FOUND.
+      if (!Module._kairaPatchedFsNativeExt) {
+        const origLoad = Module._load;
+        Module._load = function patchedLoad(request, parent, isMain) {
+          if (request === 'fs-native-extensions' || request.startsWith('fs-native-extensions/')) {
+            const err = new Error('Skipped fs-native-extensions under Electron');
+            err.code = 'MODULE_NOT_FOUND';
+            throw err;
+          }
+          return origLoad.apply(this, arguments);
+        };
+        Module._kairaPatchedFsNativeExt = true;
+      }
+
       const mod = await import(url.pathToFileURL(modulePath).href);
       const cacheDir = path.join(app.getPath('userData'), 'self-debrid-cache');
       const inst = mod.createSelfDebridServer({ cacheDir });
@@ -94,11 +128,15 @@ function stopSelfDebrid() {
 
 function resolveDesktopDistDir() {
   const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, 'web-dist') : null,
+    path.join(__dirname, '../web-dist'),
+    path.join(__dirname, '../../dist'),
     path.join(__dirname, '../dist'),
     path.join(process.cwd(), 'dist'),
+    path.join(process.cwd(), '../dist'),
     '/opt/tvos/dist',
-  ];
-  return candidates.find((p) => fs.existsSync(path.join(p, 'index.html'))) || candidates[0];
+  ].filter(Boolean);
+  return candidates.find((p) => fs.existsSync(path.join(p, 'index.html'))) || path.join(__dirname, '../../dist');
 }
 
 function startDesktopStaticServer() {
@@ -303,8 +341,14 @@ async function createMainWindow() {
   const winWidth = isLinuxAppliance ? width : Math.min(1440, Math.round(width * 0.88));
   const winHeight = isLinuxAppliance ? height : Math.min(900, Math.round(height * 0.88));
 
+  const iconPath = [
+    path.join(__dirname, '../build/icon.png'),
+    path.join(resolveDesktopDistDir(), 'brand/icon-512.png'),
+  ].find((p) => fs.existsSync(p));
+
   mainWindow = new BrowserWindow({
     ...(isLinuxAppliance ? { x, y } : {}),
+    ...(iconPath ? { icon: iconPath } : {}),
     width: winWidth,
     height: winHeight,
     fullscreen: isLinuxAppliance,
@@ -346,8 +390,6 @@ async function createMainWindow() {
   mainWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL) => {
     console.error(`[Electron Main] ⚠️ Page failed to load (${errorCode}): ${errorDescription} -> ${validatedURL}`);
   });
-
-  const isDev = process.env.NODE_ENV === 'development';
 
   if (isDev) {
     const devUrl = 'http://localhost:3000';
@@ -1107,7 +1149,7 @@ function startRemoteServer() {
       return res.end();
     } else {
       // Production: serve built files from dist
-      const distDir = path.join(__dirname, '../dist');
+      const distDir = resolveDesktopDistDir();
       let reqPath = parsedUrl.pathname === '/' || parsedUrl.pathname === '/remote' ? '/index.html' : parsedUrl.pathname;
       let filePath = path.join(distDir, reqPath);
 
@@ -1200,6 +1242,7 @@ ipcMain.handle('get-remote-server-info', async () => {
 
 // App Lifecycle
 app.whenReady().then(async () => {
+  if (!gotSingleInstanceLock) return;
   await startSelfDebrid();
   await createMainWindow();
   startRemoteServer();
