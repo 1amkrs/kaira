@@ -10190,10 +10190,10 @@
 
       /* Rail Arrow Smooth Transitions */
       .rail-arrow {
-        transition: opacity 0.2s ease, transform 0.2s ease !important;
+        transition: opacity 0.2s ease !important;
         cursor: pointer !important;
       }
-      .rail-arrow:hover:not([disabled]) {
+      .rail-arrow:hover:not([disabled]) > span {
         transform: scale(1.08) !important;
       }
       .rail-arrow[disabled] {
@@ -13219,7 +13219,44 @@
             0 20px 36px -14px rgba(0, 0, 0, 0.85),
             inset 0 0 0 1px rgba(255, 255, 255, 0.28) !important;
         }
-        body.kaira-sidebar-enabled:not(.kaira-watching) .rail-arrow,
+        body.kaira-sidebar-enabled:not(.kaira-watching) .rail-arrow {
+          top: 0 !important;
+          bottom: 0 !important;
+          height: auto !important;
+          width: var(--gutter) !important;
+          min-width: 3rem !important;
+          padding: 0 0 20px 0 !important;
+          background: transparent !important;
+          border: none !important;
+          box-shadow: none !important;
+          -webkit-backdrop-filter: none !important;
+          backdrop-filter: none !important;
+          border-radius: 0 !important;
+          display: flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .rail-arrow > span {
+          width: 34px !important;
+          height: 34px !important;
+          border-radius: 9999px !important;
+          background: rgba(23, 25, 32, 0.82) !important;
+          -webkit-backdrop-filter: blur(12px) !important;
+          backdrop-filter: blur(12px) !important;
+          border: 1px solid rgba(255, 255, 255, 0.16) !important;
+          box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.72) !important;
+          display: grid !important;
+          place-items: center !important;
+          transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease, color 0.18s ease !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .rail-arrow:hover > span {
+          background: rgba(255, 255, 255, 0.94) !important;
+          color: #0b0d12 !important;
+          transform: scale(1.08) !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .rail-arrow:active > span {
+          transform: scale(0.94) !important;
+        }
         body.kaira-sidebar-enabled:not(.kaira-watching) button.rail-btn {
           width: 32px !important;
           height: 32px !important;
@@ -13230,7 +13267,6 @@
           border: 1px solid rgba(255, 255, 255, 0.12) !important;
           transition: background-color 0.18s ease, transform 0.18s ease !important;
         }
-        body.kaira-sidebar-enabled:not(.kaira-watching) .rail-arrow:hover,
         body.kaira-sidebar-enabled:not(.kaira-watching) button.rail-btn:hover {
           background: rgba(255, 255, 255, 0.20) !important;
         }
