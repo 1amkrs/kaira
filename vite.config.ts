@@ -18,8 +18,7 @@ import {
   isAllowedArchiveSubtitleUrl,
 } from './desktop/server/fsPlusArchive.mjs';
 
-const BROWSER_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+const BROWSER_UA = 'Mozilla/5.0';
 
 const titleMetaCache = new Map<string, any>();
 const fsPlusResolver = createFsPlusResolver();
@@ -187,8 +186,9 @@ function createKairaMiddleware(rootDir: string) {
                   runtime: exact.runtime,
                   genres: exact.genres || [],
                   rating: exact.rating,
-                  poster: `https://s.fli.cx/a/poster/medium/${exact.id}/img`,
-                  still: exact.still || null,
+                  poster: `https://s.fli.cx/a/poster/large/${exact.id}/img`,
+                  still: exact.still ? String(exact.still).replace(/\/t\/(w300|w500|w780|w1280)\//, '/t/original/') : null,
+                  logo: exact.logo || `https://s.fli.cx/a/logo/large/${exact.id}/img`,
                   trailerId: null,
                   trailers: [],
                 };
@@ -225,6 +225,8 @@ function createKairaMiddleware(rootDir: string) {
                     imdbId: parsedHtmlMeta.imdbId || resolvedMeta?.imdbId || null,
                     title: resolvedMeta?.title || parsedHtmlMeta.title,
                     year: resolvedMeta?.year || parsedHtmlMeta.year,
+                    poster: resolvedMeta?.poster || parsedHtmlMeta.poster,
+                    still: resolvedMeta?.still || (parsedHtmlMeta as any).still || null,
                     trailerId: parsedHtmlMeta.trailerId || resolvedMeta?.trailerId || null,
                     trailers: parsedHtmlMeta.trailers?.length
                       ? parsedHtmlMeta.trailers
@@ -261,8 +263,8 @@ function createKairaMiddleware(rootDir: string) {
                     runtime: m.runtime || '',
                     genres: Array.isArray(m.genres) ? m.genres : [],
                     rating: m.imdbRating ? String(m.imdbRating) : '',
-                    poster: `https://s.fli.cx/a/poster/medium/${encodeURIComponent(m.imdb_id)}/img`,
-                    still: m.background || null,
+                    poster: `https://s.fli.cx/a/poster/large/${encodeURIComponent(m.imdb_id)}/img`,
+                    still: m.background ? String(m.background).replace(/\/(small|medium)\//, '/large/') : null,
                     description: m.description || '',
                     trailerId: Array.isArray(m.trailers) && m.trailers[0] ? m.trailers[0].source : null,
                     trailers: [],

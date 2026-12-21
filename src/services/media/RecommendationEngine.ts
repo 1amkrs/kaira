@@ -178,10 +178,12 @@ class RecommendationEngine {
       const numRating = parseFloat(movie.rating?.replace('★', '').trim() || '7.5') || 7.5;
       score += numRating * 2.5;
 
-      // Year recency bonus
-      if (movie.year >= 2024) score += 8;
-      else if (movie.year >= 2022) score += 5;
-      else if (movie.year >= 2018) score += 2;
+      // Dynamic recency bonus relative to current year
+      const currentYear = new Date().getFullYear();
+      if (movie.year >= currentYear) score += 12;
+      else if (movie.year >= currentYear - 1) score += 9;
+      else if (movie.year >= currentYear - 3) score += 5;
+      else if (movie.year >= currentYear - 6) score += 2;
 
       // Penalize already completed items so fresh recommendations are preferred
       if (completedIds.has(movie.id) || completedIds.has(movie.imdbId || '')) {

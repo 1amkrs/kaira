@@ -172,7 +172,7 @@ export function extractTitleMetadataFromHtml(
   }
 
   if (!poster && id) {
-    poster = `https://s.fli.cx/a/poster/medium/${id}/img`;
+    poster = `https://s.fli.cx/a/poster/large/${id}/img`;
   }
 
   return {

@@ -131,17 +131,77 @@
     );
   }
 
+  function upgradeToHighResImageUrl(rawUrl, role) {
+    if (!rawUrl || typeof rawUrl !== 'string') return rawUrl || '';
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return '';
+    let next = trimmed;
+    const targetRole = role || 'auto';
+    // Upgrade metahub small/medium -> large (always crisp, avoids blurry detail/card images)
+    next = next.replace(/^(https:\/\/images\.metahub\.space\/(?:poster|background|logo)\/)(?:small|medium)\//i, '$1large/');
+    // Upgrade s.fli.cx artwork sizes: keep posters/logos at large (fast & sharp), backdrops at original/large
+    if (targetRole === 'backdrop') {
+      next = next.replace(/^(https:\/\/s\.fli\.cx\/a\/background\/)(?:small|medium)\//i, '$1large/');
+      next = next.replace(/^(https:\/\/s\.fli\.cx\/t\/)(?:w300|w500|w780|w1280)\//i, '$1original/');
+      next = next.replace(/^(https:\/\/image\.tmdb\.org\/t\/p\/)(?:w300|w500|w780|w1280)\//i, '$1original/');
+    } else if (targetRole === 'still') {
+      next = next.replace(/^(https:\/\/s\.fli\.cx\/t\/)(?:w300|w500|w780)\//i, '$1w1280/');
+      next = next.replace(/^(https:\/\/image\.tmdb\.org\/t\/p\/)(?:w300|w500|w780)\//i, '$1w1280/');
+      next = next.replace(/^(https:\/\/s\.fli\.cx\/a\/background\/)(?:small|medium)\//i, '$1large/');
+    } else if (targetRole === 'cast') {
+      next = next.replace(/^(https:\/\/s\.fli\.cx\/t\/)w185\//i, '$1w342/');
+      next = next.replace(/^(https:\/\/image\.tmdb\.org\/t\/p\/)w185\//i, '$1w342/');
+    } else if (targetRole === 'logo') {
+      next = next.replace(/^(https:\/\/s\.fli\.cx\/a\/logo\/)(?:small|medium)\//i, '$1large/');
+    } else {
+      next = next.replace(/^(https:\/\/s\.fli\.cx\/a\/(?:poster|logo|background)\/)(?:small|medium)\//i, '$1large/');
+    }
+    return next;
+  }
+
+  function isHigherResBackdrop(urlA, urlB) {
+    const score = (u) => {
+      if (!u) return 0;
+      if (/\/t\/original\//i.test(u)) return 100;
+      if (/\/t\/w1280\//i.test(u)) return 85;
+      if (/s\.fli\.cx\/a\/background\/original\//i.test(u)) return 80;
+      if (/s\.fli\.cx\/a\/background\/large\//i.test(u)) return 70;
+      if (/metahub\.space\/background\/large\//i.test(u)) return 60;
+      if (/\/t\/w780\//i.test(u)) return 55;
+      if (/background\/medium\//i.test(u)) return 35;
+      if (/\/poster\//i.test(u)) return 20;
+      return 50;
+    };
+    return score(urlA) >= score(urlB);
+  }
+
   function rewriteProxyImagesInDom(root) {
     const scope = root || document;
     if (!scope || !scope.querySelectorAll) return;
-    scope.querySelectorAll('img[src*="/_next/image"], img[srcset*="/_next/image"]').forEach((img) => {
+    scope.querySelectorAll('img').forEach((img) => {
       const src = img.getAttribute('src') || '';
       const srcset = img.getAttribute('srcset') || '';
-      const nextSrc = decodeNextProxyImageUrl(src);
-      const nextSrcset = decodeNextProxyImageUrl(srcset);
+      let nextSrc = src.includes('/_next/image') ? decodeNextProxyImageUrl(src) : src;
+      let nextSrcset = srcset.includes('/_next/image') ? decodeNextProxyImageUrl(srcset) : srcset;
+
+      const isHeroBackdrop = Boolean(img.closest('.hero-media, .hero-slide, .page-hero-media'));
+      const isHeroLogo = img.hasAttribute('data-hero-logo') || Boolean(img.closest('.hero-logo, [data-dyn-title-wrap]'));
+      const isEpisodeStill = Boolean(img.closest('.card-still'));
+      const isCastPhoto = Boolean(img.closest('.person-pic'));
+      const role = isHeroBackdrop ? 'backdrop' : isHeroLogo ? 'logo' : isEpisodeStill ? 'still' : isCastPhoto ? 'cast' : 'auto';
+
+      if (nextSrc) nextSrc = upgradeToHighResImageUrl(nextSrc, role);
+      if (nextSrcset && (isHeroBackdrop || isHeroLogo || isEpisodeStill || isCastPhoto)) {
+        nextSrcset = nextSrcset.split(',').map((part) => {
+          const bits = part.trim().split(/\s+/);
+          if (!bits[0]) return part;
+          bits[0] = upgradeToHighResImageUrl(bits[0], role);
+          return bits.join(' ');
+        }).join(', ');
+      }
       if (nextSrc && nextSrc !== src) img.setAttribute('src', nextSrc);
       if (nextSrcset && nextSrcset !== srcset) img.setAttribute('srcset', nextSrcset);
-      if (img.hasAttribute('data-failed')) {
+      if (src.includes('/_next/image') && img.hasAttribute('data-failed')) {
         img.removeAttribute('data-failed');
       }
     });
@@ -275,8 +335,8 @@
     const s = Math.max(1, Number(seasonNum) || 1);
     const e = Math.max(1, Number(episodeNum) || 1);
     const params = new URLSearchParams({
-      primaryColor: 'ffa750',
-      secondaryColor: '262626',
+      primaryColor: 'f5f5f7',
+      secondaryColor: '111216',
       iconColor: 'ffffff',
       title: 'false',
       poster: 'true',
@@ -284,6 +344,11 @@
     });
     const startSec = Math.floor(Number(opts.startAt) || 0);
     if (startSec >= 5) params.set('startAt', String(startSec));
+    const cleanSub = String(opts.subFile || '').trim();
+    if (/^https?:\/\//i.test(cleanSub)) {
+      params.set('sub_file', cleanSub);
+      params.set('sub_label', String(opts.subLabel || 'English').trim() || 'English');
+    }
 
     if (opts.isAnime) {
       const cleanMal = String(opts.malId || '').trim();
@@ -292,7 +357,7 @@
       const mode = opts.dub ? 'dub' : 'sub';
       return [
         {
-          name: 'Vidora',
+          name: 'Kaira Cloud',
           kind: 'embed',
           src: `https://vidora.ac/anime/${encodeURIComponent(cleanMal)}/${e}/${mode}?${params.toString()}`,
           quality: '4K',
@@ -308,7 +373,7 @@
       params.set('nextbutton', 'true');
       return [
         {
-          name: 'Vidora',
+          name: 'Kaira Cloud',
           kind: 'embed',
           src: `https://vidora.ac/tv/${enc}/${s}/${e}?${params.toString()}`,
           quality: '4K',
@@ -318,7 +383,7 @@
     }
     return [
       {
-        name: 'Vidora',
+        name: 'Kaira Cloud',
         kind: 'embed',
         src: `https://vidora.ac/movie/${enc}?${params.toString()}`,
         quality: '4K',
@@ -483,7 +548,7 @@
     let title = slug.replace(/-\d{4}$/, '').split('-').filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
     let year = (slug.match(/-(\d{4})$/) || [])[1] || '';
     let description = '';
-    let poster = imdbId ? `https://s.fli.cx/a/poster/medium/${imdbId}/img` : '';
+    let poster = imdbId ? `https://s.fli.cx/a/poster/large/${imdbId}/img` : '';
     let rating = '';
     let genres = [];
 
@@ -1213,7 +1278,7 @@
       }
     }
 
-    // 4. Vidora embed (4K/HD, dubbed audio, multi-language subtitles)
+    // 4. Kaira Cloud embed (4K/HD, dubbed audio, multi-language subtitles)
     return buildNormalizedServerList(addonEmbeds, activeEmbedOpts, isShow, seasonNum, episodeNum);
   }
 
@@ -1477,6 +1542,7 @@
 
   // --- 1. Dynamic Featured Hero Carousel Engine (Movies & TV Shows) ---
   const dynamicHeroCache = { movie: null, tv: null };
+  const DYNAMIC_HERO_CACHE_TTL_MS = 5 * 60 * 1000;
   let currentHeroSlides = [];
   let currentSlideIndex = 0;
   let heroTimer = null;
@@ -1510,7 +1576,7 @@
       title: "The Odyssey",
       id: "tt33764258",
       still: "https://s.fli.cx/t/original/dZI4Ek4qc2Fib2G1zFkGhKKuc6j.jpg",
-      logo: "https://s.fli.cx/a/logo/medium/tt33764258/img",
+      logo: "https://s.fli.cx/a/logo/large/tt33764258/img",
       logoAspect: 8.8988,
       logoMeta: { w: 800, h: 310, mono: true, box: [0, 0.355, 1, 0.645] },
       tag: "New release 2026",
@@ -1530,7 +1596,7 @@
       title: "Spider-Man: Brand New Day",
       id: "tt22084616",
       still: "https://s.fli.cx/t/original/r08LxMJCbf1SiJIWeyH9aJmdqwC.jpg",
-      logo: "https://s.fli.cx/a/logo/medium/tt22084616/img",
+      logo: "https://s.fli.cx/a/logo/large/tt22084616/img",
       logoAspect: 3.8968,
       logoMeta: { w: 800, h: 310, mono: false, box: [0.01, 0.162, 0.99, 0.811] },
       tag: "New release 2026",
@@ -1550,7 +1616,7 @@
       title: "Resident Evil",
       id: "tt35538033",
       still: "https://s.fli.cx/t/original/3icyRAqgakNcQn6aDVz9libFmBA.jpg",
-      logo: "https://s.fli.cx/a/logo/medium/tt35538033/img",
+      logo: "https://s.fli.cx/a/logo/large/tt35538033/img",
       logoAspect: 3.9788,
       logoMeta: { w: 800, h: 310, mono: false, box: [0.031, 0.189, 0.99, 0.811] },
       tag: "New release 2026",
@@ -1570,7 +1636,7 @@
       title: "Heart of the Beast",
       id: "tt7526136",
       still: "https://s.fli.cx/t/original/yE766yhgg98tKwTKd8CyNvAtmn6.jpg",
-      logo: "https://s.fli.cx/a/logo/medium/tt7526136/img",
+      logo: "https://s.fli.cx/a/logo/large/tt7526136/img",
       logoAspect: 1.4241,
       logoMeta: { w: 779, h: 547, mono: false, box: [0, 0, 1, 1] },
       tag: "New release 2026",
@@ -1590,7 +1656,7 @@
       title: "Obsession",
       id: "tt37287335",
       still: "https://s.fli.cx/t/original/5lTZyuBTNOfawsfPT8Q0cIg6qAF.jpg",
-      logo: "https://s.fli.cx/a/logo/medium/tt37287335/img",
+      logo: "https://s.fli.cx/a/logo/large/tt37287335/img",
       logoAspect: 4.9203,
       logoMeta: { w: 800, h: 310, mono: false, box: [0.01, 0.243, 0.99, 0.757] },
       tag: "New release 2026",
@@ -1610,7 +1676,7 @@
       title: "Mutiny",
       id: "tt32338669",
       still: "https://s.fli.cx/t/original/qDa0fqDqIBCovRp975RvtGPcuN3.jpg",
-      logo: "https://s.fli.cx/a/logo/medium/tt32338669/img",
+      logo: "https://s.fli.cx/a/logo/large/tt32338669/img",
       logoAspect: 2.8352,
       logoMeta: { w: 800, h: 310, mono: false, box: [0.01, 0.054, 0.99, 0.946] },
       tag: "New release 2026",
@@ -1633,7 +1699,7 @@
       title: "Avatar: Seven Havens",
       id: "tt35854736",
       still: "https://s.fli.cx/t/original/z0Y4vjd0WhMdWYEySd6wooVQQaH.jpg",
-      logo: "https://s.fli.cx/a/logo/medium/tt35854736/img",
+      logo: "https://s.fli.cx/a/logo/large/tt35854736/img",
       logoAspect: 2.6,
       logoMeta: null,
       tag: "New release 2026",
@@ -1653,7 +1719,7 @@
       title: "VisionQuest",
       id: "tt23112594",
       still: "https://s.fli.cx/t/original/uoXXbN2PrOxH6UKyP7kYwmGpAAP.jpg",
-      logo: "https://s.fli.cx/a/logo/medium/tt23112594/img",
+      logo: "https://s.fli.cx/a/logo/large/tt23112594/img",
       logoAspect: 3.1,
       logoMeta: null,
       tag: "New release 2026",
@@ -1673,7 +1739,7 @@
       title: "Dexter: Resurrection",
       id: "tt33043892",
       still: "https://s.fli.cx/t/original/vcpj6rRDS93ImHCLPY8bwBuFGjR.jpg",
-      logo: "https://s.fli.cx/a/logo/medium/tt33043892/img",
+      logo: "https://s.fli.cx/a/logo/large/tt33043892/img",
       logoAspect: 2.8,
       logoMeta: null,
       tag: "Trending series",
@@ -1693,7 +1759,7 @@
       title: "Campus Drivers",
       id: "tt39943756",
       still: "https://s.fli.cx/t/original/yQHskBQhYsnxcoRsYHESSOUaRja.jpg",
-      logo: "https://s.fli.cx/a/logo/medium/tt39943756/img",
+      logo: "https://s.fli.cx/a/logo/large/tt39943756/img",
       logoAspect: 2.7,
       logoMeta: null,
       tag: "New release 2026",
@@ -1713,7 +1779,7 @@
       title: "The Mentalist",
       id: "tt1196946",
       still: "https://s.fli.cx/t/original/dwMZ8BW1tUp69baogSrcTAumKuR.jpg",
-      logo: "https://s.fli.cx/a/logo/medium/tt1196946/img",
+      logo: "https://s.fli.cx/a/logo/large/tt1196946/img",
       logoAspect: 3.0,
       logoMeta: null,
       tag: "Trending series",
@@ -1733,7 +1799,7 @@
       title: "Dexter",
       id: "tt0773262",
       still: "https://s.fli.cx/t/original/nS5ZSmrX92lu1GYAlXZye1mkDfd.jpg",
-      logo: "https://s.fli.cx/a/logo/medium/tt0773262/img",
+      logo: "https://s.fli.cx/a/logo/large/tt0773262/img",
       logoAspect: 2.6,
       logoMeta: null,
       tag: "Trending series",
@@ -1787,56 +1853,80 @@
 
   async function fetchDynamicHeroReleases(isTv) {
     const cacheKey = isTv ? 'tv' : 'movie';
-    if (dynamicHeroCache[cacheKey]) {
-      return dynamicHeroCache[cacheKey];
+    const cached = dynamicHeroCache[cacheKey];
+    if (cached && cached.ts && (Date.now() - cached.ts) < DYNAMIC_HERO_CACHE_TTL_MS && Array.isArray(cached.items) && cached.items.length > 0) {
+      return cached.items;
     }
 
     try {
-      const endpoint = isTv ? '/api/trending?kind=show' : '/api/trending?kind=movie';
-      const browseEndpoint = isTv ? '/api/browse?kind=show&sort=release_date' : '/api/browse?kind=movie&sort=release_date';
+      const currentYear = new Date().getFullYear();
+      const kindParam = isTv ? 'show' : 'movie';
+      const trendingEndpoint = `/api/trending?kind=${kindParam}`;
+      const newestEndpoint = `/api/browse?kind=${kindParam}&sort=newest`;
+      const hotEndpoint = `/api/browse?kind=${kindParam}&sort=trending`;
 
-      const [trendingRes, browseRes] = await Promise.all([
-        fetchApiJsonWithMeta(endpoint).then(r => (r ? r.data : null)).catch(() => null),
-        fetchApiJsonWithMeta(browseEndpoint).then(r => (r ? r.data : null)).catch(() => null)
+      const [trendingRes, newestRes, hotRes] = await Promise.all([
+        fetchApiJsonWithMeta(trendingEndpoint).then(r => (r ? r.data : null)).catch(() => null),
+        fetchApiJsonWithMeta(newestEndpoint).then(r => (r ? r.data : null)).catch(() => null),
+        fetchApiJsonWithMeta(hotEndpoint).then(r => (r ? r.data : null)).catch(() => null)
       ]);
 
       const candidates = [];
       const seen = new Set();
+      const trendDayRank = new Map();
+      const trendWeekRank = new Map();
+      const hotRank = new Map();
+
+      (trendingRes?.lists?.day || []).forEach((item, idx) => {
+        if (item?.slug) trendDayRank.set(item.slug, idx);
+      });
+      (trendingRes?.lists?.week || []).forEach((item, idx) => {
+        if (item?.slug) trendWeekRank.set(item.slug, idx);
+      });
+      (hotRes?.films || []).forEach((item, idx) => {
+        if (item?.slug) hotRank.set(item.slug, idx);
+      });
 
       const addCandidate = (item) => {
         if (!item || !item.slug || seen.has(item.slug)) return;
         const explicitShow = item.kind === 'show' || item.kind === 'tv' || item.kind === 'series';
         const itemIsShow = isTv ? explicitShow : isItemTvShow(item, false);
-        // Keep Movies hero strictly movies and TV hero strictly shows
         if (isTv && !itemIsShow) return;
         if (!isTv && itemIsShow) return;
+        const y = Number(item.year) || 0;
+        const ratingNum = Number(item.rating) || 0;
+        // Skip unreleased future-year stubs unless they already have a rating and artwork
+        if (y > currentYear && (ratingNum <= 0 || !item.still)) return;
         candidates.push(item);
         seen.add(item.slug);
       };
 
-      if (trendingRes?.lists?.week) {
-        for (const item of trendingRes.lists.week) addCandidate(item);
-      }
-      if (browseRes?.films) {
-        for (const item of browseRes.films) addCandidate(item);
-      }
-      if (trendingRes?.lists?.day) {
-        for (const item of trendingRes.lists.day) addCandidate(item);
-      }
+      // Feed latest releases and today's trending titles first
+      for (const item of (trendingRes?.lists?.day || [])) addCandidate(item);
+      for (const item of (trendingRes?.lists?.week || [])) addCandidate(item);
+      for (const item of (newestRes?.films || [])) addCandidate(item);
+      for (const item of (hotRes?.films || [])) addCandidate(item);
 
-      // Prioritize titles that have both a real logo graphic and backdrop still, then newest year & rating
-      candidates.sort((a, b) => {
-        const hasLogoA = a.logo ? 1 : 0;
-        const hasLogoB = b.logo ? 1 : 0;
-        if (hasLogoA !== hasLogoB) return hasLogoB - hasLogoA;
-        const hasStillA = a.still ? 1 : 0;
-        const hasStillB = b.still ? 1 : 0;
-        if (hasStillA !== hasStillB) return hasStillB - hasStillA;
-        const yA = Number(a.year) || 0;
-        const yB = Number(b.year) || 0;
-        if (yA !== yB) return yB - yA;
-        return (Number(b.rating) || 0) - (Number(a.rating) || 0);
-      });
+      const scoreHeroCandidate = (item) => {
+        let score = 0;
+        const y = Number(item.year) || 0;
+        const ratingNum = Number(item.rating) || 0;
+        if (item.still) score += 45;
+        if (item.logo) score += 35;
+        // Strong recency boost so hero always showcases the latest releases
+        if (y >= currentYear) score += 60;
+        else if (y === currentYear - 1) score += 32;
+        else if (y === currentYear - 2) score += 12;
+        else if (y > 0 && y < currentYear - 4) score -= 25;
+        // Live trending freshness boost
+        if (trendDayRank.has(item.slug)) score += Math.max(8, 38 - trendDayRank.get(item.slug) * 2);
+        else if (trendWeekRank.has(item.slug)) score += Math.max(4, 24 - trendWeekRank.get(item.slug) * 1.2);
+        if (hotRank.has(item.slug)) score += Math.max(4, 18 - hotRank.get(item.slug));
+        if (ratingNum > 0) score += ratingNum * 2.5;
+        return score;
+      };
+
+      candidates.sort((a, b) => scoreHeroCandidate(b) - scoreHeroCandidate(a));
 
       const topReleases = candidates.slice(0, 6);
       const formatted = topReleases.map(f => {
@@ -1859,31 +1949,36 @@
 
         const itemIsTv = isItemTvShow(f, isTv);
         const runtimeStr = formatRuntimeLabel(f.runtime, itemIsTv);
+        const itemYear = Number(f.year) || currentYear;
+        const isTrendingToday = trendDayRank.has(f.slug) && trendDayRank.get(f.slug) < 8;
+        const tag = itemYear >= currentYear
+          ? (isTrendingToday ? `New · Trending today` : `New in ${itemYear}`)
+          : (isTrendingToday ? 'Trending today' : (itemIsTv ? 'Trending series' : 'Trending this week'));
 
         return {
           id: f.id,
           slug: f.slug,
           kind: itemIsTv ? 'show' : 'movie',
           title: f.title,
-          year: f.year || 2026,
+          year: itemYear,
           rating: f.rating ? Number(f.rating).toFixed(1) : '8.4',
           runtime: runtimeStr,
           genres: f.genres && f.genres.length > 0 ? f.genres : ['Action', 'Drama'],
-          tag: f.year >= 2026 ? 'New release 2026' : (itemIsTv ? 'Trending series' : 'Trending this week'),
-          still: safeImageUrl(f.still) || `https://s.fli.cx/a/background/medium/${encodeURIComponent(f.id)}/img`,
-          logo: f.id ? `https://s.fli.cx/a/logo/medium/${encodeURIComponent(f.id)}/img` : null,
+          tag,
+          still: upgradeToHighResImageUrl(safeImageUrl(f.still) || `https://s.fli.cx/a/background/large/${encodeURIComponent(f.id)}/img`, 'backdrop'),
+          logo: f.id ? `https://s.fli.cx/a/logo/large/${encodeURIComponent(f.id)}/img` : null,
           logoAspect: logoAspect,
           logoMeta: logoMeta,
           backdropTone: safeColor(f.backdropTone, '#1f2933'),
           tone: safeColor(f.tone, '#5d341e'),
-          overview: OVERVIEWS[f.slug] || `${f.title} (${f.year || 2026}) - An acclaimed ${f.genres ? f.genres.join(' and ') : 'cinematic'} release streaming now on Kaira.`,
+          overview: OVERVIEWS[f.slug] || `${f.title} (${itemYear}) - A ${f.genres ? f.genres.join(' and ') : 'cinematic'} release streaming now on Kaira.`,
           watchUrl: itemIsTv ? `/watch/${f.slug}/s1e1` : `/watch/${f.slug}`,
           detailUrl: itemIsTv ? `/tv/${f.slug}` : `/movie/${f.slug}`
         };
       });
 
       if (formatted.length > 0) {
-        dynamicHeroCache[cacheKey] = formatted;
+        dynamicHeroCache[cacheKey] = { ts: Date.now(), items: formatted };
         return formatted;
       }
     } catch (err) {
@@ -2522,10 +2617,10 @@
       const ratingText = titleInfo.rating ? String(titleInfo.rating).trim() : '';
       const genresList = Array.isArray(titleInfo.genres) ? titleInfo.genres.filter(Boolean) : [];
       const rawPoster = titleInfo.poster && !/images\.metahub\.space/i.test(titleInfo.poster) ? titleInfo.poster : '';
-      const posterUrl = rawPoster || (imdbId ? `https://s.fli.cx/a/poster/medium/${encodeURIComponent(imdbId)}/img` : '');
+      const posterUrl = upgradeToHighResImageUrl(rawPoster || (imdbId ? `https://s.fli.cx/a/poster/large/${encodeURIComponent(imdbId)}/img` : ''), 'auto');
       const heroMatch = findCuratedHeroMeta(titleSlug, imdbId);
-      const stillUrl = safeImageUrl(titleInfo.still || titleInfo.backdrop || heroMatch?.still) ||
-        (imdbId ? `https://images.metahub.space/background/medium/${encodeURIComponent(imdbId)}/img` : '');
+      const stillUrl = upgradeToHighResImageUrl(safeImageUrl(titleInfo.still || titleInfo.backdrop || heroMatch?.still) ||
+        (imdbId ? `https://s.fli.cx/a/background/large/${encodeURIComponent(imdbId)}/img` : ''), 'backdrop');
       const toneHex = safeColor(titleInfo.backdropTone || titleInfo.tone || heroMatch?.backdropTone || heroMatch?.tone, '#444e49');
 
       let savedServerName = 'Kaira';
@@ -2756,6 +2851,10 @@
                   <a class="atv-top-circle" href="${escapeAttr(backUrl)}" aria-label="Back" title="Back">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><polyline points="15 18 9 12 15 6"/></svg>
                   </a>
+                  <div class="atv-embed-title-pill" aria-hidden="true">
+                    <span class="atv-embed-title-main">${escapeHtml(cleanTitle)}</span>
+                    ${(isShow || isAnimeRoute) ? `<span class="atv-embed-title-sub">${escapeHtml(isShow ? `S${seasonNum} · E${episodeNum}` : `Ep ${episodeNum}`)}</span>` : (yearStr ? `<span class="atv-embed-title-sub">${escapeHtml(yearStr)}</span>` : '')}
+                  </div>
                 </div>
 
                 <div class="fx-top-end" style="display:flex;align-items:center;gap:0.65rem;pointer-events:auto;">
@@ -2772,7 +2871,7 @@
                         ${buildServerMenuItemsHtml(servers, currentServerIndex)}
                       </div>
                       <div style="padding:0.45rem 0.75rem 0.2rem;font-size:0.68rem;line-height:1.35;color:rgba(255,255,255,0.52);border-top:1px solid rgba(255,255,255,0.08);margin-top:0.25rem;">
-                        Direct streams play natively; Vidora provides 4K/HD, dubs, and subtitles.
+                        Direct streams play natively; Kaira Cloud provides 4K/HD, dubs, and subtitles.
                       </div>
                     </div>
                   </div>
@@ -3254,7 +3353,7 @@
               currentTime: cur,
               duration: dur,
               mode: 'embed',
-              serverName: 'Vidora',
+              serverName: 'Kaira Cloud',
               updatedAt: Date.now()
             });
           }
@@ -6180,8 +6279,8 @@
     const title = item.title || slug.replace(/-\d{4}$/, '').split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
     const year = item.year || (slug.match(/-(\d{4})$/)?.[1] || '');
     const detailUrl = isShow ? `/tv/${encodeURIComponent(slug)}` : `/movie/${encodeURIComponent(slug)}`;
-    const posterUrl = safeImageUrl(item.poster) || (item.id ? `https://s.fli.cx/a/poster/medium/${encodeURIComponent(item.id)}/img` : '');
-    const stillUrl = safeImageUrl(item.still) || '';
+    const posterUrl = upgradeToHighResImageUrl(safeImageUrl(item.poster) || (item.id ? `https://s.fli.cx/a/poster/large/${encodeURIComponent(item.id)}/img` : ''), 'auto');
+    const stillUrl = upgradeToHighResImageUrl(safeImageUrl(item.still) || '', 'still');
     const ratingStr = item.rating ? Number(item.rating).toFixed(1) : '';
     const genre = (Array.isArray(item.genres) && item.genres[0]) || item.genre || (opts && opts.fallbackGenre) || (isShow ? 'Series' : 'Film');
     const toneColor = safeColor(item.tone, '#2a2623');
@@ -6523,10 +6622,10 @@
     const slug = normalizeWatchSlug(entry.slug);
     const title = entry.title || slug.replace(/-\d{4}$/, '').split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
     const heroMatch = findCuratedHeroMeta(slug, entry.imdbId);
-    const posterFallback = safeImageUrl(entry.poster) || (entry.imdbId ? `https://s.fli.cx/a/poster/medium/${encodeURIComponent(entry.imdbId)}/img` : '');
-    const stillUrl = safeImageUrl(entry.still) || safeImageUrl(heroMatch?.still) ||
-      (entry.imdbId ? `https://images.metahub.space/background/medium/${encodeURIComponent(entry.imdbId)}/img` : '') ||
-      posterFallback;
+    const posterFallback = upgradeToHighResImageUrl(safeImageUrl(entry.poster) || (entry.imdbId ? `https://s.fli.cx/a/poster/large/${encodeURIComponent(entry.imdbId)}/img` : ''), 'auto');
+    const stillUrl = upgradeToHighResImageUrl(safeImageUrl(entry.still) || safeImageUrl(heroMatch?.still) ||
+      (entry.imdbId ? `https://s.fli.cx/a/background/large/${encodeURIComponent(entry.imdbId)}/img` : '') ||
+      posterFallback, 'still');
     const watchHref = withBasePath(entry.watchUrl || `/watch/${encodeURIComponent(slug)}`);
     const timeLeftLabel = formatContinueTimeLeft(entry);
     const toneColor = safeColor(entry.tone || heroMatch?.backdropTone || heroMatch?.tone, '#444e49');
@@ -6984,7 +7083,7 @@
       year,
       rating,
       genre,
-      poster: posterSrc || (id ? `https://s.fli.cx/a/poster/medium/${id}/img` : ''),
+      poster: upgradeToHighResImageUrl(posterSrc || (id ? `https://s.fli.cx/a/poster/large/${id}/img` : ''), 'auto'),
       tone,
       addedAt: Date.now()
     };
@@ -8286,6 +8385,7 @@
     const parentRow = triggerBtn.closest('.title-row, .section, header');
     const isTv = normalizeRoutePath(window.location.pathname).startsWith('/tv') || (parentRow && parentRow.textContent.includes('TV'));
 
+    const reqSeq = (railTrack.__reqSeq = (railTrack.__reqSeq || 0) + 1);
     railTrack.style.transition = 'opacity 0.22s ease-out';
     railTrack.style.opacity = '0.35';
 
@@ -8347,6 +8447,7 @@
 
     fetchPromise
       .then(items => {
+        if (railTrack.__reqSeq !== reqSeq) return;
         if (!items || items.length === 0) {
           railTrack.style.opacity = '1';
           return;
@@ -8363,10 +8464,12 @@
         `).join('');
 
         railTrack.scrollLeft = 0;
+        railTrack.dispatchEvent(new Event('scroll'));
         railTrack.style.opacity = '1';
         try { initRailScroll(); } catch (e) {}
       })
       .catch(err => {
+        if (railTrack.__reqSeq !== reqSeq) return;
         console.warn('Failed to filter rail:', err);
         railTrack.style.opacity = '1';
       });
@@ -8736,8 +8839,8 @@
     function renderEpisodesList(episodes) {
       if (!episodes || episodes.length === 0) return;
       railTrack.innerHTML = episodes.map(ep => {
-        const rawStill = ep.still && ep.still.src ? ep.still.src : (ep.still && /^https?:\/\//i.test(ep.still) ? ep.still : (ep.still ? `https://s.fli.cx/t/w500/${ep.still}` : ''));
-        const stillUrl = safeImageUrl(rawStill);
+        const rawStill = ep.still && ep.still.src ? ep.still.src : (ep.still && /^https?:\/\//i.test(ep.still) ? ep.still : (ep.still ? `https://s.fli.cx/t/w1280/${ep.still}` : ''));
+        const stillUrl = upgradeToHighResImageUrl(safeImageUrl(rawStill), 'still');
         const ratingVal = ep.rating ? (typeof ep.rating === 'number' ? ep.rating.toFixed(1) : String(ep.rating)) : '';
         const epNum = Number(ep.n) || 1;
         const epTitle = ep.title || `Episode ${epNum}`;
@@ -9167,8 +9270,8 @@
     if (person.films) roleParts.push(`${person.films} ${person.films === 1 ? 'film' : 'films'}`);
     const roleMeta = roleParts.join(' · ');
     const photoPath = typeof person.photo === 'string' && person.photo.startsWith('/') ? person.photo : '';
-    const photoUrl = photoPath ? `https://s.fli.cx/t/w185${photoPath}` : safeImageUrl(person.photo);
-    const fallbackPhotoUrl = photoPath ? `https://image.tmdb.org/t/p/w185${photoPath}` : '';
+    const photoUrl = photoPath ? `https://s.fli.cx/t/w342${photoPath}` : upgradeToHighResImageUrl(safeImageUrl(person.photo), 'cast');
+    const fallbackPhotoUrl = photoPath ? `https://image.tmdb.org/t/p/w342${photoPath}` : '';
     const href = person.href && person.href.startsWith('/') ? person.href : `/search?q=${encodeURIComponent(name)}`;
 
     return `
@@ -11722,8 +11825,57 @@
         opacity: 1 !important;
       }
       .fx-player.atv-mode-embed .fx-top {
-        background: linear-gradient(180deg, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0) 100%) !important;
-        padding-bottom: 1.75rem !important;
+        background: linear-gradient(180deg, rgba(10, 11, 14, 0.78) 0%, rgba(10, 11, 14, 0.28) 58%, rgba(10, 11, 14, 0) 100%) !important;
+        padding: 1rem 1.25rem 2rem !important;
+        opacity: 0.92;
+        transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1) !important;
+      }
+      .fx-player.atv-mode-embed .fx-top:hover,
+      .fx-player.atv-mode-embed .fx-top:focus-within,
+      .fx-player.atv-mode-embed .fx-top.is-menu-open {
+        opacity: 1 !important;
+      }
+      .atv-embed-title-pill {
+        display: none;
+        align-items: center;
+        gap: 0.5rem;
+        height: 2.35rem;
+        padding: 0 0.95rem;
+        border-radius: 9999px;
+        background: rgba(18, 19, 24, 0.58);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        backdrop-filter: blur(22px) saturate(160%);
+        -webkit-backdrop-filter: blur(22px) saturate(160%);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+        max-width: min(46vw, 24rem);
+        overflow: hidden;
+      }
+      .fx-player.atv-mode-embed .atv-embed-title-pill {
+        display: inline-flex;
+      }
+      .atv-embed-title-main {
+        color: #f5f5f7;
+        font-size: 0.86rem;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .atv-embed-title-sub {
+        color: rgba(245, 245, 247, 0.62);
+        font-size: 0.78rem;
+        font-weight: 500;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .fx-player.atv-mode-embed .atv-top-circle,
+      .fx-player.atv-mode-embed .atv-server-btn {
+        background: rgba(18, 19, 24, 0.58) !important;
+        border-color: rgba(255, 255, 255, 0.14) !important;
+        backdrop-filter: blur(22px) saturate(160%) !important;
+        -webkit-backdrop-filter: blur(22px) saturate(160%) !important;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32) !important;
       }
 
       /* Smooth Open & Close Modal Transitions (Settings & Trailer Modals) */
@@ -12532,6 +12684,8 @@
           left: 0 !important;
           width: 220px !important;
           background: linear-gradient(90deg, rgba(0, 0, 0, 0.48) 0%, rgba(0, 0, 0, 0.16) 54%, transparent 100%) !important;
+          -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 50%, rgba(0, 0, 0, 0.85) 62%, rgba(0, 0, 0, 0.5) 75%, rgba(0, 0, 0, 0.16) 87%, transparent 98%) !important;
+          mask-image: linear-gradient(to bottom, #000 0%, #000 50%, rgba(0, 0, 0, 0.85) 62%, rgba(0, 0, 0, 0.5) 75%, rgba(0, 0, 0, 0.16) 87%, transparent 98%) !important;
           pointer-events: none !important;
           z-index: 2 !important;
         }
@@ -12937,16 +13091,40 @@
           font-weight: 600 !important;
           letter-spacing: -0.02em !important;
         }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .rail-track {
+          padding-inline: 18px !important;
+          margin-inline: -18px !important;
+          scroll-padding-inline: 18px !important;
+          padding-top: 24px !important;
+          margin-top: -24px !important;
+          padding-bottom: 44px !important;
+          margin-bottom: -44px !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .section > header,
+        body.kaira-sidebar-enabled:not(.kaira-watching) .section-head,
+        body.kaira-sidebar-enabled:not(.kaira-watching) .title-row {
+          position: relative;
+          z-index: 6;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .rail-track > * {
+          position: relative;
+          z-index: 0;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .rail-track > *:hover,
+        body.kaira-sidebar-enabled:not(.kaira-watching) .rail-track > *:focus-within {
+          z-index: 5;
+        }
         body.kaira-sidebar-enabled:not(.kaira-watching) .card-art {
           border-radius: 10px !important;
           box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08) !important;
           transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1) !important;
+          will-change: transform;
         }
         body.kaira-sidebar-enabled:not(.kaira-watching) .card:hover .card-art,
         body.kaira-sidebar-enabled:not(.kaira-watching) .card-link:hover .card-art {
-          transform: translate3d(0, -4px, 0) scale(1.04) !important;
+          transform: translate3d(0, -4px, 0) scale(1.035) !important;
           box-shadow:
-            0 22px 40px -14px rgba(0, 0, 0, 0.85),
+            0 20px 36px -14px rgba(0, 0, 0, 0.85),
             inset 0 0 0 1px rgba(255, 255, 255, 0.28) !important;
         }
         body.kaira-sidebar-enabled:not(.kaira-watching) .rail-arrow,
@@ -12985,6 +13163,61 @@
         #kaira-atlantic-topbar .kaira-qs-form {
           transition-duration: 0.01ms !important;
         }
+      }
+      /* Seamless Hero-to-Shelf Fade (eliminates horizontal clipping cut at bottom of .hero-stage) */
+      .hero-stage {
+        --fade-art: linear-gradient(
+          to bottom,
+          #000 0%,
+          #000 58%,
+          rgba(0, 0, 0, 0.92) 68%,
+          rgba(0, 0, 0, 0.72) 76%,
+          rgba(0, 0, 0, 0.42) 84%,
+          rgba(0, 0, 0, 0.14) 91%,
+          rgba(0, 0, 0, 0.03) 95%,
+          transparent 98%
+        ) !important;
+        --fade-shade: linear-gradient(
+          to bottom,
+          #000 0%,
+          #000 52%,
+          rgba(0, 0, 0, 0.85) 64%,
+          rgba(0, 0, 0, 0.55) 75%,
+          rgba(0, 0, 0, 0.22) 85%,
+          rgba(0, 0, 0, 0.05) 92%,
+          transparent 97%
+        ) !important;
+      }
+      .hero-stage .hero-media {
+        -webkit-mask-image: var(--fade-art) !important;
+        mask-image: var(--fade-art) !important;
+      }
+      .hero-stage .hero-scrim {
+        -webkit-mask-image: var(--fade-shade), linear-gradient(to right, #000 48%, transparent 82%) !important;
+        mask-image: var(--fade-shade), linear-gradient(to right, #000 48%, transparent 82%) !important;
+        -webkit-mask-composite: source-in !important;
+        mask-composite: intersect !important;
+        background:
+          linear-gradient(to bottom, rgba(0, 0, 0, 0) 44%, rgba(0, 0, 0, 0.16) 62%, rgba(0, 0, 0, 0.42) 80%, rgba(0, 0, 0, 0.52) 100%),
+          linear-gradient(to right, rgba(0, 0, 0, 0.76) 0%, rgba(0, 0, 0, 0.52) 20%, rgba(0, 0, 0, 0.22) 40%, rgba(0, 0, 0, 0) 62%) !important;
+      }
+      .hero-stage.grain::after,
+      .page-hero-stage.grain::after {
+        -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 62%, rgba(0, 0, 0, 0.35) 78%, transparent 92%) !important;
+        mask-image: linear-gradient(to bottom, #000 0%, #000 62%, rgba(0, 0, 0, 0.35) 78%, transparent 92%) !important;
+      }
+      /* Keep detail/hero artwork crisp with high-quality scaling */
+      .hero-media img,
+      .kaira-dyn-detail .kaira-dyn-backdrop {
+        image-rendering: auto;
+      }
+      /* Personalized Recommended Rail subtle subtitle */
+      #kaira-recommended-section .kaira-rec-subtitle {
+        font-size: 0.85rem;
+        color: rgba(255, 255, 255, 0.58);
+        font-weight: 400;
+        margin-left: 0.65rem;
+        letter-spacing: -0.01em;
       }
     `;
     document.head.appendChild(style);
@@ -13109,7 +13342,7 @@
     const genres = Array.isArray(hint?.genres) ? hint.genres : [];
     const tone = hint?.tone || '#1a1b20';
     const imdbId = hint?.imdbId || '';
-    const initialBackdrop = hint?.still || (imdbId ? `https://images.metahub.space/background/medium/${imdbId}/img` : '') || hint?.poster || '';
+    const initialBackdrop = upgradeToHighResImageUrl(hint?.still || (imdbId ? `https://s.fli.cx/a/background/large/${imdbId}/img` : '') || hint?.poster || '', 'backdrop');
     const isPosterFallback = !hint?.still && !imdbId && Boolean(hint?.poster);
     const watchHref = withBasePath(isShow ? `/watch/${encodeURIComponent(slug)}/s1e1` : `/watch/${encodeURIComponent(slug)}`);
     const rateId = imdbId ? `rate-${imdbId}` : `rate-${slug}`;
@@ -13247,9 +13480,21 @@
               title: m.name || meta?.title || hint?.title || formatSlugToTitle(slug),
               year: String(m.releaseInfo || m.year || meta?.year || hint?.year || '').slice(0, 4),
               kind: cmType === 'series' ? 'show' : 'movie',
-              poster: m.poster || meta?.poster || hint?.poster || '',
-              still: m.background || meta?.still || `https://images.metahub.space/background/medium/${resolvedImdbId}/img`,
-              logo: m.logo || meta?.logo || '',
+              poster: upgradeToHighResImageUrl(
+                (meta?.poster && /s\.fli\.cx/i.test(meta.poster) ? meta.poster : '') || m.poster || meta?.poster || hint?.poster || '',
+                'auto'
+              ),
+              still: (() => {
+                const candidateMeta = upgradeToHighResImageUrl(meta?.still || '', 'backdrop');
+                const candidateCm = upgradeToHighResImageUrl(m.background || '', 'backdrop');
+                const candidateHint = upgradeToHighResImageUrl(hint?.still || '', 'backdrop');
+                const fallbackLarge = `https://s.fli.cx/a/background/large/${resolvedImdbId}/img`;
+                let best = candidateMeta || candidateHint || '';
+                if (!best || !isHigherResBackdrop(best, candidateCm)) best = candidateCm || best;
+                if (!best || !isHigherResBackdrop(best, fallbackLarge)) best = fallbackLarge;
+                return best;
+              })(),
+              logo: upgradeToHighResImageUrl((resolvedImdbId ? `https://s.fli.cx/a/logo/large/${resolvedImdbId}/img` : '') || m.logo || meta?.logo || '', 'logo'),
               runtime: m.runtime || meta?.runtime || '',
               description: m.description || meta?.description || '',
               rating: m.imdbRating ? String(m.imdbRating) : (meta?.rating || hint?.rating || ''),
@@ -13287,7 +13532,10 @@
     document.title = `${finalTitle}${finalYear ? ` (${finalYear})` : ''} · Kaira`;
 
     // 1. Hero backdrop
-    const backdropUrl = meta?.still || (finalImdb ? `https://images.metahub.space/background/medium/${finalImdb}/img` : '') || meta?.poster || hint?.poster || '';
+    const backdropUrl = upgradeToHighResImageUrl(
+      meta?.still || (finalImdb ? `https://s.fli.cx/a/background/large/${finalImdb}/img` : '') || meta?.poster || hint?.poster || '',
+      'backdrop'
+    );
     const slideEl = article.querySelector('.hero-slide');
     if (slideEl && backdropUrl) {
       const existingImg = slideEl.querySelector('img[data-dyn-backdrop]');
@@ -15080,6 +15328,316 @@
     }, 50);
   }
 
+  // --- Homepage Live Shelves, Personalized Recommendations & High-Res Detail Backdrops ---
+  const liveShelvesRefreshState = { lastAt: 0, promise: null };
+
+  function getUserTasteGenres() {
+    const counts = new Map();
+    const bump = (g, weight) => {
+      if (!g || typeof g !== 'string') return;
+      const clean = g.trim();
+      if (!clean || clean.toLowerCase() === 'film' || clean.toLowerCase() === 'series') return;
+      const key = clean.toLowerCase();
+      const prev = counts.get(key) || { label: clean, weight: 0 };
+      prev.weight += weight;
+      counts.set(key, prev);
+    };
+
+    try {
+      const cw = typeof getContinueWatchingItems === 'function' ? getContinueWatchingItems() : [];
+      cw.forEach((item, idx) => bump(item.genre, Math.max(1.5, 4 - idx * 0.25)));
+    } catch {}
+    try {
+      const wl = typeof getWatchlistItems === 'function' ? getWatchlistItems() : [];
+      wl.forEach((item) => bump(item.genre, 2.5));
+    } catch {}
+    try {
+      const ratings = JSON.parse(localStorage.getItem('kaira:ratings:v1') || '{}');
+      Object.values(ratings).forEach((entry) => {
+        if (entry && Number(entry.rating || entry) >= 4 && entry.genre) {
+          bump(entry.genre, 3.5);
+        }
+      });
+    } catch {}
+
+    return Array.from(counts.values())
+      .sort((a, b) => b.weight - a.weight)
+      .slice(0, 3);
+  }
+
+  function renderRecommendedRail(candidates, topGenres) {
+    const normPath = normalizeRoutePath(window.location.pathname);
+    if (normPath !== '/') return;
+    if (!Array.isArray(candidates) || candidates.length === 0) return;
+
+    const existing = document.getElementById('kaira-recommended-section');
+    const anchor = document.querySelector('section[aria-labelledby="trending-title"]');
+    if (!anchor || !anchor.parentElement) return;
+
+    const reasonText = topGenres.length >= 2
+      ? `Because you watch ${topGenres.slice(0, 2).map(g => g.label).join(' & ')}`
+      : (topGenres.length === 1 ? `Because you like ${topGenres[0].label}` : 'Picked from what is hot right now');
+
+    const cardsHtml = candidates.slice(0, 18).map(item => `
+      <div role="listitem">
+        ${renderPosterCardHtml(item, { defaultIsTv: item.kind === 'show' })}
+      </div>
+    `).join('');
+
+    const sectionHtml = `
+      <section class="section" id="kaira-recommended-section" aria-labelledby="kaira-recommended-title">
+        <header class="shell gutter relative z-[1] mb-4 flex justify-between md:mb-5 items-baseline gap-6">
+          <div class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h2 id="kaira-recommended-title" class="section-title min-w-0 max-w-full text-section font-semibold">Recommended for you</h2>
+            <span class="kaira-rec-subtitle" style="margin-left:0;">${escapeHtml(reasonText)}</span>
+          </div>
+          <a class="section-action -mr-2 flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2 text-[0.875rem] font-medium text-fg-subtle transition-colors duration-200 hover:text-fg section-link" href="${escapeAttr(withBasePath(topGenres.length ? `/genres/${encodeURIComponent(topGenres[0].label.toLowerCase())}` : '/discover'))}">Explore more<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="currentColor" viewBox="0 0 256 256" class="size-3.5" aria-hidden="true"><path d="M224.49,136.49l-72,72a12,12,0,0,1-17-17L187,140H40a12,12,0,0,1,0-24H187L135.51,64.48a12,12,0,0,1,17-17l72,72A12,12,0,0,1,224.49,136.49Z"></path></svg><span class="sr-only">: Recommended for you</span></a>
+        </header>
+        <div class="shell">
+          <div class="rail">
+            <div role="list" aria-label="Recommended for you" class="rail-track [--cols:2.35] sm:[--cols:3.4] md:[--cols:4.3] lg:[--cols:5] xl:[--cols:6] 2xl:[--cols:7]">
+              ${cardsHtml}
+            </div>
+            <button type="button" class="rail-arrow" data-dir="prev" tabindex="-1" aria-hidden="true" disabled=""><span><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="currentColor" viewBox="0 0 256 256" class="size-4"><path d="M168.49,199.51a12,12,0,0,1-17,17l-80-80a12,12,0,0,1,0-17l80-80a12,12,0,0,1,17,17L97,128Z"></path></svg></span></button>
+            <button type="button" class="rail-arrow" data-dir="next" tabindex="-1" aria-hidden="true"><span><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="currentColor" viewBox="0 0 256 256" class="size-4"><path d="M184.49,136.49l-80,80a12,12,0,0,1-17-17L159,128,87.51,56.49a12,12,0,1,1,17-17l80,80A12,12,0,0,1,184.49,136.49Z"></path></svg></span></button>
+          </div>
+        </div>
+      </section>
+    `;
+
+    if (existing) {
+      const temp = document.createElement('div');
+      temp.innerHTML = sectionHtml;
+      const next = temp.firstElementChild;
+      if (next) existing.replaceWith(next);
+    } else {
+      anchor.insertAdjacentHTML('afterend', sectionHtml);
+    }
+
+    try { initRailScroll(); } catch {}
+    try { initWatchlist(); } catch {}
+  }
+
+  function updateReleasedOnThisDayHeading() {
+    const section = document.querySelector('section[aria-labelledby="this-day-title"]');
+    if (!section) return;
+    const now = new Date();
+    const formatted = now.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+    const h2 = section.querySelector('#this-day-title');
+    if (h2 && /November 22|Released on this day/i.test(h2.textContent || '')) {
+      h2.textContent = `Released on this day`;
+    }
+    const eyebrow = section.querySelector('.section-sub, .section-kicker, p');
+    if (eyebrow && /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2}\b/i.test(eyebrow.textContent || '')) {
+      eyebrow.textContent = eyebrow.textContent.replace(
+        /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2}\b/i,
+        formatted
+      );
+    }
+  }
+
+  async function refreshHomepageShelves(force) {
+    const normPath = normalizeRoutePath(window.location.pathname);
+    if (normPath === '/movies') {
+      try {
+        const movieSection = document.querySelector('section[aria-labelledby="movies-trending-title"]');
+        const movieTrack = movieSection?.querySelector('.rail-track[role="list"]');
+        const activeLabel = (movieSection?.querySelector('.title-select-text')?.textContent || '').trim().toLowerCase();
+        if (!movieTrack || (activeLabel && activeLabel !== 'this week')) return;
+        const r = await fetchApiJsonWithMeta('/api/trending?kind=movie').catch(() => null);
+        if (normalizeRoutePath(window.location.pathname) !== '/movies') return;
+        const curLabel = (movieSection?.querySelector('.title-select-text')?.textContent || '').trim().toLowerCase();
+        if (curLabel && curLabel !== 'this week') return;
+        const trendingMovies = (r?.data?.lists?.week || []).filter(item => item && item.slug && !isItemTvShow(item, false));
+        if (trendingMovies.length >= 6) {
+          movieTrack.innerHTML = trendingMovies.slice(0, 20).map(item => `
+            <div role="listitem">
+              ${renderPosterCardHtml(item, { defaultIsTv: false })}
+            </div>
+          `).join('');
+          movieTrack.dispatchEvent(new Event('scroll'));
+          try { initRailScroll(); } catch {}
+        }
+      } catch {}
+      return;
+    }
+    if (normPath !== '/') return;
+    const now = Date.now();
+    if (!force && liveShelvesRefreshState.lastAt && (now - liveShelvesRefreshState.lastAt) < 180000) {
+      return;
+    }
+    if (liveShelvesRefreshState.promise) return liveShelvesRefreshState.promise;
+
+    liveShelvesRefreshState.promise = (async () => {
+      try {
+        updateReleasedOnThisDayHeading();
+        const currentYear = new Date().getFullYear();
+        const topGenres = getUserTasteGenres();
+
+        const requests = [
+          fetchApiJsonWithMeta('/api/trending?kind=movie').then(r => (r ? r.data : null)).catch(() => null),
+          fetchApiJsonWithMeta('/api/trending?kind=show').then(r => (r ? r.data : null)).catch(() => null),
+          fetchApiJsonWithMeta('/api/browse?kind=movie&sort=newest').then(r => (r ? r.data : null)).catch(() => null),
+        ];
+        if (topGenres[0]) {
+          requests.push(
+            fetchApiJsonWithMeta(`/api/browse?genre=${encodeURIComponent(topGenres[0].label.toLowerCase())}&sort=trending`)
+              .then(r => (r ? r.data : null))
+              .catch(() => null)
+          );
+        }
+
+        const [movieTrend, showTrend, newestRes, genreRes] = await Promise.all(requests);
+        if (normalizeRoutePath(window.location.pathname) !== '/') return;
+
+        // 1. Live Trending Movies rail (do not overwrite if user changed the time dropdown)
+        const trendingMovies = (movieTrend?.lists?.week || []).filter(item => item && item.slug && !isItemTvShow(item, false));
+        const movieSection = document.querySelector('section[aria-labelledby="trending-title"]');
+        const movieTrack = movieSection?.querySelector('.rail-track[role="list"]');
+        const movieTrendLabel = (movieSection?.querySelector('.title-select-text')?.textContent || '').trim().toLowerCase();
+        if (movieTrack && trendingMovies.length >= 6 && (!movieTrendLabel || movieTrendLabel === 'this week')) {
+          movieTrack.innerHTML = trendingMovies.slice(0, 20).map(item => `
+            <div role="listitem">
+              ${renderPosterCardHtml(item, { defaultIsTv: false })}
+            </div>
+          `).join('');
+          movieTrack.dispatchEvent(new Event('scroll'));
+        }
+
+        // 2. Live Trending TV rail
+        const trendingShows = (showTrend?.lists?.week || []).filter(item => item && item.slug && isItemTvShow(item, true));
+        const tvSection = document.querySelector('section[aria-labelledby="tv-shows-title"]');
+        const tvTrack = tvSection?.querySelector('.rail-track[role="list"]');
+        if (tvTrack && trendingShows.length >= 6) {
+          tvTrack.innerHTML = trendingShows.slice(0, 18).map(item => `
+            <div role="listitem">
+              ${renderPosterCardHtml(item, { defaultIsTv: true })}
+            </div>
+          `).join('');
+        }
+
+        // 3. Live Just added rail (released current/recent titles only)
+        const freshItems = (newestRes?.films || []).filter(item => {
+          if (!item || !item.slug || !item.id) return false;
+          const y = Number(item.year) || 0;
+          return y > 0 && y <= currentYear && (Number(item.rating) > 0 || item.still);
+        });
+        const justAddedSection = document.querySelector('section[aria-labelledby="just-added-title"]');
+        const justAddedTrack = justAddedSection?.querySelector('.rail-track[role="list"]');
+        if (justAddedTrack && freshItems.length >= 6) {
+          justAddedTrack.innerHTML = freshItems.slice(0, 18).map(item => `
+            <div role="listitem">
+              ${renderPosterCardHtml(item, { defaultIsTv: isItemTvShow(item, false) })}
+            </div>
+          `).join('');
+        }
+
+        // 4. Personalized Recommendation Rail scored dynamically against live pools
+        const seen = new Set();
+        const watchedSlugs = new Set();
+        const librarySlugs = new Set();
+        try {
+          (getContinueWatchingItems() || []).forEach(i => { if (i?.slug) watchedSlugs.add(normalizeWatchSlug(i.slug)); });
+          (getWatchlistItems() || []).forEach(i => { if (i?.slug) librarySlugs.add(normalizeWatchSlug(i.slug)); });
+        } catch {}
+
+        const pool = [];
+        const pushUnique = (item, srcWeight) => {
+          if (!item || !item.slug) return;
+          const slug = normalizeWatchSlug(item.slug);
+          if (seen.has(slug)) return;
+          seen.add(slug);
+          pool.push({ item, srcWeight });
+        };
+
+        (genreRes?.films || []).forEach(i => pushUnique(i, 36));
+        (movieTrend?.lists?.day || []).forEach(i => pushUnique(i, 24));
+        (showTrend?.lists?.day || []).forEach(i => pushUnique(i, 20));
+        (movieTrend?.lists?.month || []).forEach(i => pushUnique(i, 16));
+        (showTrend?.lists?.week || []).forEach(i => pushUnique(i, 14));
+        freshItems.forEach(i => pushUnique(i, 14));
+
+        const genreWeights = new Map(topGenres.map((g, idx) => [g.label.toLowerCase(), idx === 0 ? 48 : idx === 1 ? 30 : 18]));
+        const scored = pool.map(({ item, srcWeight }) => {
+          let score = srcWeight;
+          const itemGenres = Array.isArray(item.genres) ? item.genres : [];
+          itemGenres.forEach(g => {
+            const w = genreWeights.get(String(g).toLowerCase());
+            if (w) score += w;
+          });
+          const y = Number(item.year) || 0;
+          if (y >= currentYear) score += 16;
+          else if (y === currentYear - 1) score += 10;
+          else if (y >= currentYear - 3) score += 5;
+          const ratingNum = Number(item.rating) || 0;
+          score += ratingNum * 3;
+          const slug = normalizeWatchSlug(item.slug);
+          if (watchedSlugs.has(slug)) score -= 45;
+          if (librarySlugs.has(slug)) score -= 12;
+          return { item, score };
+        });
+
+        scored.sort((a, b) => b.score - a.score);
+        if (scored.length >= 6) {
+          renderRecommendedRail(scored.map(s => s.item), topGenres);
+        }
+
+        try { initRailScroll(); } catch {}
+        try { initWatchlist(); } catch {}
+        liveShelvesRefreshState.lastAt = Date.now();
+      } catch (err) {
+        console.warn('Live shelf refresh skipped:', err);
+      } finally {
+        liveShelvesRefreshState.promise = null;
+      }
+    })();
+
+    return liveShelvesRefreshState.promise;
+  }
+
+  async function upgradeActiveDetailHeroImage() {
+    const normPath = normalizeRoutePath(window.location.pathname);
+    const match = normPath.match(/^\/(movie|tv)\/([^/?#]+)$/);
+    if (!match) return;
+    const kind = match[1] === 'tv' ? 'show' : 'movie';
+    const slug = decodeURIComponent(match[2]);
+    const article = document.querySelector('article');
+    if (!article || article.classList.contains('kaira-dyn-detail')) return;
+
+    // Immediately upgrade any small/medium image URLs inside the static detail page
+    rewriteProxyImagesInDom(article);
+
+    const backdropImg = article.querySelector('.hero-media img, .hero-slide img');
+    if (!backdropImg) return;
+    const currentSrc = backdropImg.getAttribute('src') || '';
+    if (/\/t\/original\//i.test(currentSrc)) return;
+
+    try {
+      const meta = await resolveTitleMeta(slug, kind);
+      if (!meta || normalizeRoutePath(window.location.pathname) !== normPath) return;
+      const hiRes = upgradeToHighResImageUrl(meta.still || '', 'backdrop');
+      if (hiRes && hiRes !== currentSrc && isHigherResBackdrop(hiRes, currentSrc)) {
+        const pre = new Image();
+        pre.referrerPolicy = 'no-referrer';
+        pre.onload = () => {
+          if (backdropImg.isConnected && pre.naturalWidth >= 1000) {
+            backdropImg.removeAttribute('srcset');
+            backdropImg.src = hiRes;
+          }
+        };
+        pre.src = hiRes;
+      }
+      const logoImg = article.querySelector('.hero-logo img, [data-hero-logo]');
+      if (logoImg && logoImg.src) {
+        const hiLogo = upgradeToHighResImageUrl(logoImg.src, 'logo');
+        if (hiLogo !== logoImg.src) {
+          logoImg.removeAttribute('srcset');
+          logoImg.src = hiLogo;
+        }
+      }
+    } catch {}
+  }
+
   function reinitPageFeatures() {
     try { rewriteProxyImagesInDom(document); } catch (e) {}
     try { applyLiquidChromeAttributes(); } catch (e) {}
@@ -15093,12 +15651,14 @@
     try { renderLibraryPage(); } catch (e) { console.error(e); }
     try { initWatchPlayer(); } catch (e) { console.error(e); }
     try { initDetailPageControls(); } catch (e) { console.error(e); }
+    try { upgradeActiveDetailHeroImage(); } catch (e) {}
+    try { refreshHomepageShelves(false); } catch (e) {}
     try { initTitleSelect(); } catch (e) { console.error(e); }
     try { initDiscoverPage(); } catch (e) { console.error(e); }
     try { initSearchPage(); } catch (e) { console.error(e); }
     try { initAnimatedLogoHover(); } catch (e) { console.error(e); }
     try { initBackToTopButton(); } catch (e) { console.error(e); }
-    try { scheduleUxSafeAds(); } catch (e) { console.error(e); }
+    try { scheduleUxSafeAds(); } catch (e) {}
   }
 
   let transitionsInitialized = false;
@@ -15282,6 +15842,8 @@
     try { renderLibraryPage(); } catch (e) { console.error('Library error', e); }
     try { initWatchPlayer(); } catch (e) { console.error('Watch player error', e); }
     try { initDetailPageControls(); } catch (e) { console.error('Detail controls error', e); }
+    try { upgradeActiveDetailHeroImage(); } catch (e) {}
+    try { refreshHomepageShelves(true); } catch (e) {}
     try { initTitleSelect(); } catch (e) { console.error('TitleSelect error', e); }
     try { initDiscoverPage(); } catch (e) { console.error('Discover error', e); }
     try { initSearchPage(); } catch (e) { console.error('SearchPage error', e); }

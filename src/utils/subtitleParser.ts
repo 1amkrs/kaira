@@ -118,6 +118,8 @@ export interface VidoraEmbedOptions {
   isAnime?: boolean;
   dub?: boolean;
   startAt?: number;
+  subFile?: string;
+  subLabel?: string;
 }
 
 export function buildEmbedFallbackServers(
@@ -131,8 +133,8 @@ export function buildEmbedFallbackServers(
   const s = Math.max(1, Number(season) || 1);
   const e = Math.max(1, Number(episode) || 1);
   const params = new URLSearchParams({
-    primaryColor: 'ffa750',
-    secondaryColor: '262626',
+    primaryColor: 'f5f5f7',
+    secondaryColor: '111216',
     iconColor: 'ffffff',
     title: 'false',
     poster: 'true',
@@ -140,6 +142,11 @@ export function buildEmbedFallbackServers(
   });
   const startSec = Math.floor(Number(opts.startAt) || 0);
   if (startSec >= 5) params.set('startAt', String(startSec));
+  const cleanSub = String(opts.subFile || '').trim();
+  if (/^https?:\/\//i.test(cleanSub)) {
+    params.set('sub_file', cleanSub);
+    params.set('sub_label', String(opts.subLabel || 'English').trim() || 'English');
+  }
 
   if (opts.isAnime) {
     const cleanMal = String(opts.malId || '').trim();
@@ -148,7 +155,7 @@ export function buildEmbedFallbackServers(
     const mode = opts.dub ? 'dub' : 'sub';
     return [
       {
-        name: 'Vidora',
+        name: 'Kaira Cloud',
         kind: 'embed',
         src: `https://vidora.ac/anime/${encodeURIComponent(cleanMal)}/${e}/${mode}?${params.toString()}`,
         quality: '4K',
@@ -164,7 +171,7 @@ export function buildEmbedFallbackServers(
     params.set('nextbutton', 'true');
     return [
       {
-        name: 'Vidora',
+        name: 'Kaira Cloud',
         kind: 'embed',
         src: `https://vidora.ac/tv/${enc}/${s}/${e}?${params.toString()}`,
         quality: '4K',
@@ -175,7 +182,7 @@ export function buildEmbedFallbackServers(
 
   return [
     {
-      name: 'Vidora',
+      name: 'Kaira Cloud',
       kind: 'embed',
       src: `https://vidora.ac/movie/${enc}?${params.toString()}`,
       quality: '4K',

@@ -44,8 +44,7 @@ function prepareMinifiedRuntimeScript() {
 }
 
 let interactiveJsHash = Date.now().toString(36);
-const BROWSER_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+const BROWSER_UA = 'Mozilla/5.0';
 
 /**
  * Decodes Next.js image proxy URLs (/_next/image?url=...) directly to their upstream HTTPS URLs
@@ -183,7 +182,7 @@ function extractTitleMetaFromDetailHtml(html, slug, kind) {
   let title = slug.replace(/-\d{4}$/, '').split('-').filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
   let year = (slug.match(/-(\d{4})$/) || [])[1] || '';
   let description = '';
-  let poster = imdbId ? `https://s.fli.cx/a/poster/medium/${imdbId}/img` : '';
+  let poster = imdbId ? `https://s.fli.cx/a/poster/large/${imdbId}/img` : '';
   let rating = '';
   let genres = [];
 

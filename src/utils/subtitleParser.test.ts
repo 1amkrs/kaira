@@ -66,24 +66,28 @@ Line two
   assert.equal(getActiveSubtitleText(cues, 17.0), '');
 });
 
-test('buildEmbedFallbackServers builds Vidora movie, TV, and anime URLs cleanly', () => {
-  const movieServers = buildEmbedFallbackServers('157336', false);
+test('buildEmbedFallbackServers builds Apple TV styled Kaira Cloud movie, TV, and anime URLs cleanly', () => {
+  const movieServers = buildEmbedFallbackServers({ tmdbId: '157336', subFile: 'https://subs.example.com/en.vtt', subLabel: 'English' }, false);
   assert.equal(movieServers.length, 1);
-  assert.equal(movieServers[0].name, 'Vidora');
+  assert.equal(movieServers[0].name, 'Kaira Cloud');
   assert.equal(movieServers[0].kind, 'embed');
   assert.ok(movieServers[0].src.startsWith('https://vidora.ac/movie/157336?'));
-  assert.ok(movieServers[0].src.includes('primaryColor=ffa750'));
+  assert.ok(movieServers[0].src.includes('primaryColor=f5f5f7'));
+  assert.ok(movieServers[0].src.includes('secondaryColor=111216'));
+  assert.ok(movieServers[0].src.includes('iconColor=ffffff'));
+  assert.ok(movieServers[0].src.includes('sub_file=https%3A%2F%2Fsubs.example.com%2Fen.vtt'));
+  assert.ok(movieServers[0].src.includes('sub_label=English'));
 
   const tvServers = buildEmbedFallbackServers({ tmdbId: 94997, startAt: 120 }, true, 2, 4);
   assert.equal(tvServers.length, 1);
-  assert.equal(tvServers[0].name, 'Vidora');
+  assert.equal(tvServers[0].name, 'Kaira Cloud');
   assert.ok(tvServers[0].src.startsWith('https://vidora.ac/tv/94997/2/4?'));
   assert.ok(tvServers[0].src.includes('nextbutton=true'));
   assert.ok(tvServers[0].src.includes('startAt=120'));
 
   const animeServers = buildEmbedFallbackServers({ isAnime: true, malId: 16498, dub: false }, true, 1, 3);
   assert.equal(animeServers.length, 1);
-  assert.equal(animeServers[0].name, 'Vidora');
+  assert.equal(animeServers[0].name, 'Kaira Cloud');
   assert.ok(animeServers[0].src.startsWith('https://vidora.ac/anime/16498/3/sub?'));
   assert.ok(animeServers[0].src.includes('fallback=true'));
 
