@@ -89,21 +89,10 @@ const AD_BLOCK_DOMAINS = [
 ];
 
 const EMBED_PROVIDER_HOSTS = [
-  'vidfast.pro',
-  'player.vidfast.vc',
-  'vidfast.vc',
-  'vidlink.pro',
-  '2embed.cc',
-  'www.2embed.cc',
-  'vidsrc.to',
-  'vidsrc.me',
-  'vidsrc.xyz',
-  'vidsrc.icu',
-  'autoembed.cc',
-  'multiembed.mov',
-  'embed.su',
-  'smashy.stream',
-  'videasy.net',
+  'vidora.ac',
+  'hls.lol',
+  'atlantic.bz',
+  'atlantic.st',
 ];
 
 const AD_URL_PATTERNS = [

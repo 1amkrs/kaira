@@ -220,23 +220,110 @@
     return active.join('\n');
   }
 
-  function buildEmbedFallbackServers(imdbId, isShow, seasonNum, episodeNum) {
+  const tmdbIdCache = new Map();
+
+  async function resolveTmdbId(imdbId, isShow, existingTmdbId) {
+    const pre = String(existingTmdbId || '').trim();
+    if (/^\d+$/.test(pre)) return pre;
     const cleanImdb = String(imdbId || '').trim();
-    if (!/^tt\d+$/i.test(cleanImdb)) return [];
+    if (!/^tt\d+$/i.test(cleanImdb)) return '';
+    const cacheKey = `${isShow ? 'tv' : 'movie'}:${cleanImdb}`;
+    if (tmdbIdCache.has(cacheKey)) return tmdbIdCache.get(cacheKey);
+
+    const fetchWithTimeout = async (url, ms = 4000) => {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
+      try {
+        const res = await fetch(url, { signal: ctrl ? ctrl.signal : undefined });
+        if (timer) clearTimeout(timer);
+        if (!res.ok) return null;
+        return await res.json();
+      } catch {
+        if (timer) clearTimeout(timer);
+        return null;
+      }
+    };
+
+    try {
+      const cmType = isShow ? 'series' : 'movie';
+      const cm = await fetchWithTimeout(`https://v3-cinemeta.strem.io/meta/${cmType}/${encodeURIComponent(cleanImdb)}.json`, 3800);
+      const cmId = String(cm?.meta?.moviedb_id || '').trim();
+      if (/^\d+$/.test(cmId)) {
+        tmdbIdCache.set(cacheKey, cmId);
+        return cmId;
+      }
+    } catch {}
+
+    try {
+      const find = await fetchWithTimeout(`https://db.hls.lol/3/find/${encodeURIComponent(cleanImdb)}?external_source=imdb_id`, 3800);
+      const list = isShow
+        ? (Array.isArray(find?.tv_results) ? find.tv_results : find?.movie_results)
+        : (Array.isArray(find?.movie_results) ? find.movie_results : find?.tv_results);
+      const foundId = String((Array.isArray(list) && list[0]?.id) || '').trim();
+      if (/^\d+$/.test(foundId)) {
+        tmdbIdCache.set(cacheKey, foundId);
+        return foundId;
+      }
+    } catch {}
+
+    tmdbIdCache.set(cacheKey, '');
+    return '';
+  }
+
+  function buildEmbedFallbackServers(idOrOpts, isShow, seasonNum, episodeNum) {
+    const opts = (idOrOpts && typeof idOrOpts === 'object') ? idOrOpts : { tmdbId: idOrOpts };
     const s = Math.max(1, Number(seasonNum) || 1);
     const e = Math.max(1, Number(episodeNum) || 1);
-    const enc = encodeURIComponent(cleanImdb);
-    if (isShow) {
+    const params = new URLSearchParams({
+      primaryColor: 'ffa750',
+      secondaryColor: '262626',
+      iconColor: 'ffffff',
+      title: 'false',
+      poster: 'true',
+      autoplay: 'true',
+    });
+    const startSec = Math.floor(Number(opts.startAt) || 0);
+    if (startSec >= 5) params.set('startAt', String(startSec));
+
+    if (opts.isAnime) {
+      const cleanMal = String(opts.malId || '').trim();
+      if (!/^\d+$/.test(cleanMal)) return [];
+      params.set('fallback', 'true');
+      const mode = opts.dub ? 'dub' : 'sub';
       return [
-        { name: 'VidFast', kind: 'embed', src: `https://vidfast.pro/tv/${enc}/${s}/${e}`, quality: 'HD', group: 'embed' },
-        { name: 'VidLink', kind: 'embed', src: `https://vidlink.pro/tv/${enc}/${s}/${e}`, quality: 'HD', group: 'embed' },
-        { name: '2Embed', kind: 'embed', src: `https://www.2embed.cc/embedtv/${enc}?s=${s}&e=${e}`, quality: 'HD', group: 'embed' }
+        {
+          name: 'Vidora',
+          kind: 'embed',
+          src: `https://vidora.ac/anime/${encodeURIComponent(cleanMal)}/${e}/${mode}?${params.toString()}`,
+          quality: '4K',
+          group: 'embed',
+        }
+      ];
+    }
+
+    const cleanTmdb = String(opts.tmdbId || '').trim();
+    if (!/^\d+$/.test(cleanTmdb)) return [];
+    const enc = encodeURIComponent(cleanTmdb);
+    if (isShow) {
+      params.set('nextbutton', 'true');
+      return [
+        {
+          name: 'Vidora',
+          kind: 'embed',
+          src: `https://vidora.ac/tv/${enc}/${s}/${e}?${params.toString()}`,
+          quality: '4K',
+          group: 'embed',
+        }
       ];
     }
     return [
-      { name: 'VidFast', kind: 'embed', src: `https://vidfast.pro/movie/${enc}`, quality: 'HD', group: 'embed' },
-      { name: 'VidLink', kind: 'embed', src: `https://vidlink.pro/movie/${enc}`, quality: 'HD', group: 'embed' },
-      { name: '2Embed', kind: 'embed', src: `https://www.2embed.cc/embed/${enc}`, quality: 'HD', group: 'embed' }
+      {
+        name: 'Vidora',
+        kind: 'embed',
+        src: `https://vidora.ac/movie/${enc}?${params.toString()}`,
+        quality: '4K',
+        group: 'embed',
+      }
     ];
   }
 
@@ -789,21 +876,21 @@
     return [...liveOther, ...backupWithHas];
   }
 
-  function buildNormalizedServerList(hlsItems, imdbId, isShow, seasonNum, episodeNum) {
+  function buildNormalizedServerList(hlsItems, embedOpts, isShow, seasonNum, episodeNum) {
     const serverList = [];
     const seenNames = new Set();
     const pushServer = (srv) => {
       if (!srv || !srv.name || !srv.src) return;
       const normalized = { ...srv, name: srv.name === 'Flicx' ? 'Kaira' : srv.name };
-      const key = (srv.isSelfDebrid || srv.isArchive)
-        ? `${srv.isArchive ? 'arc' : 'sd'}:${srv.src}`
+      const key = srv.isArchive
+        ? `arc:${srv.src}`
         : `${normalized.name.toLowerCase()}:${normalized.quality || ''}:${normalized.kind || 'hls'}`;
       if (seenNames.has(key)) return;
       seenNames.add(key);
       serverList.push(normalized);
     };
     for (const s of (hlsItems || [])) pushServer(s);
-    const embedFallbacks = buildEmbedFallbackServers(imdbId, isShow, seasonNum, episodeNum);
+    const embedFallbacks = buildEmbedFallbackServers(embedOpts, isShow, seasonNum, episodeNum);
     for (const srv of embedFallbacks) pushServer(srv);
     return serverList;
   }
@@ -899,7 +986,8 @@
     if (/\.mkv(?:$|\?)/i.test(rawUrl) && !/transcode|audio=aac/i.test(rawUrl)) return null;
 
     const labelText = [rawStream.name, rawStream.title, rawStream.description].filter(Boolean).join(' ');
-    const isEmbed = /(^|\.)(vidfast|vidlink|vidsrc|2embed|multiembed|autoembed|embedsu|smashy|videasy)\./i.test(rawUrl);
+    if (/(^|\.)(vidfast|vidlink|vidsrc|2embed|multiembed|autoembed|embedsu|smashy|videasy)\./i.test(rawUrl)) return null;
+    const isEmbed = /(^|\.)vidora\./i.test(rawUrl);
     const isHls = /\.m3u8(?:$|\?)/i.test(rawUrl) || /hls|m3u8/i.test(labelText);
     const qualityMatch = labelText.match(/\b(2160p|4K|1080p|720p|480p)\b/i);
     const quality = qualityMatch ? qualityMatch[1].toUpperCase() : (isHls ? 'HLS' : 'HD');
@@ -952,169 +1040,6 @@
     return results.flat().sort((a, b) => (a._addonScore || 50) - (b._addonScore || 50));
   }
 
-  function getSelfDebridBase() {
-    let raw = '';
-    try {
-      raw = (localStorage.getItem('kaira:self-debrid-url') || '').trim();
-    } catch {}
-    if (!raw && typeof window.__KAIRA_SELF_DEBRID__ === 'string' && window.__KAIRA_SELF_DEBRID__.trim()) {
-      raw = window.__KAIRA_SELF_DEBRID__.trim();
-    }
-    if (!raw || !/^https?:\/\//i.test(raw)) return '';
-    return raw.replace(/\/+$/, '');
-  }
-
-  let cachedSelfDebridResult = null;
-  async function probeSelfDebridServer() {
-    if (cachedSelfDebridResult && Date.now() - cachedSelfDebridResult.at < 15000) {
-      return cachedSelfDebridResult.url;
-    }
-    const configured = getSelfDebridBase();
-    const candidates = configured
-      ? [configured]
-      : ['http://127.0.0.1:8081', 'http://localhost:8081'];
-
-    for (const candidate of candidates) {
-      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), 700) : null;
-      try {
-        const res = await fetch(`${candidate}/health`, { signal: ctrl ? ctrl.signal : undefined });
-        if (timer) clearTimeout(timer);
-        if (res.ok) {
-          const data = await res.json().catch(() => null);
-          if (data && data.ok) {
-            cachedSelfDebridResult = { url: candidate, at: Date.now() };
-            return candidate;
-          }
-        }
-      } catch {
-        if (timer) clearTimeout(timer);
-      }
-    }
-    cachedSelfDebridResult = { url: '', at: Date.now() };
-    return '';
-  }
-
-  async function fetchTorrentioSelfDebridStreams(imdbId, isShow, seasonNum, episodeNum, preferredLang = 'en') {
-    const cleanImdb = String(imdbId || '').trim();
-    if (!/^tt\d+$/i.test(cleanImdb)) return [];
-    const selfUrl = await probeSelfDebridServer();
-    if (!selfUrl) return [];
-
-    const cleanLang = String(preferredLang || 'en').trim().toLowerCase() || 'en';
-    // 1. Prefer server-side /resolve?imdbId=... (pre-ranked & balanced 4K/1080P & language-aware)
-    const mediaType = isShow ? 'series' : 'movie';
-    const resolveParams = new URLSearchParams({ imdbId: cleanImdb, type: mediaType, lang: cleanLang });
-    if (isShow) {
-      resolveParams.set('s', String(Math.max(1, Number(seasonNum) || 1)));
-      resolveParams.set('e', String(Math.max(1, Number(episodeNum) || 1)));
-    }
-    try {
-      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), 6500) : null;
-      const res = await fetch(`${selfUrl}/resolve?${resolveParams.toString()}`, {
-        signal: ctrl ? ctrl.signal : undefined,
-      });
-      if (timer) clearTimeout(timer);
-      if (res.ok) {
-        const payload = await res.json();
-        const list = Array.isArray(payload?.sources) ? payload.sources : [];
-        if (list.length > 0) {
-          return list.map(s => ({
-            ...s,
-            kind: 'mp4',
-            group: 'dedicated',
-            steady: true,
-            verifiedLive: true,
-            isSelfDebrid: true,
-          }));
-        }
-      }
-    } catch {}
-
-    // 2. Fallback: query Torrentio directly from browser and route infoHash -> Self-Debrid /stream/:hash
-    const mediaKey = isShow
-      ? `${cleanImdb}:${Math.max(1, Number(seasonNum) || 1)}:${Math.max(1, Number(episodeNum) || 1)}`
-      : cleanImdb;
-    try {
-      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
-      const tRes = await fetch(`https://torrentio.strem.fun/stream/${mediaType}/${encodeURIComponent(mediaKey)}.json`, {
-        signal: ctrl ? ctrl.signal : undefined,
-      });
-      if (timer) clearTimeout(timer);
-      if (!tRes.ok) return [];
-      const tData = await tRes.json();
-      const raw = Array.isArray(tData?.streams) ? tData.streams : [];
-      const wantEn = cleanLang === 'en' || cleanLang === 'eng';
-      const parsed = raw
-        .filter(s => s && /^[a-f0-9]{40}$/i.test(String(s.infoHash || '').trim()) && !/invalid.*apikey/i.test(`${s.name || ''} ${s.title || ''}`))
-        .map((s) => {
-          const hash = String(s.infoHash).trim().toLowerCase();
-          const combined = `${s.name || ''} ${s.title || ''}`;
-          const qMatch = combined.match(/\b(2160p|4K|UHD|1080p|720p|480p)\b/i);
-          const qRaw = qMatch ? qMatch[1].toUpperCase() : '';
-          const quality = (qRaw === '2160P' || qRaw === '4K' || qRaw === 'UHD') ? '4K' : (qRaw || 'HD');
-          const seedM = combined.match(/👤\s*(\d+)/);
-          const seeders = seedM ? parseInt(seedM[1], 10) : 0;
-          const sizeM = combined.match(/💾\s*([\d.]+)\s*(GB|MB)/i);
-          const sizeGb = sizeM ? parseFloat(sizeM[1]) * (sizeM[2].toUpperCase() === 'MB' ? 1 / 1024 : 1) : 0;
-          const hasEng = /🇬🇧|🇺🇸|\b(eng|english)\b|\ben\//i.test(combined);
-          const hasForeign = /🇷🇺|🇺🇦|🇮🇹|🇫🇷|🇪🇸|🇩🇪|🇵🇹|🇧🇷|🇮🇳|\b(rus|ita|vff|truefrench|spa|castellano|latino|hindi|multi|rutracker|rutor|ilcorsaronero)\b|[\u0400-\u04FF]/i.test(combined);
-          const isForeignOnly = wantEn && hasForeign && !hasEng;
-          const isMultiAudio = /🇬🇧\s*\/|multi|dual|dub\s*\+|\b(?:ita|cz|rus)[\s./-]en/i.test(combined);
-          let sc = 0;
-          if (quality === '4K') sc -= 22;
-          else if (quality === '1080P') sc -= 21;
-          else if (quality === '720P') sc -= 8;
-          sc -= Math.min(35, Math.floor(seeders / 5));
-          if (seeders === 0) sc += 50;
-          else if (seeders < 5) sc += 28;
-          else if (seeders < 15) sc += 10;
-          if (sizeGb > 24) sc += 15;
-          if (wantEn && hasForeign) sc += isForeignOnly ? 200 : 40;
-          return { s, hash, quality, seeders, sizeGb, isForeignOnly, isMultiAudio, sc };
-        });
-      const pool = (wantEn && parsed.some(x => !x.isForeignOnly)) ? parsed.filter(x => !x.isForeignOnly) : parsed;
-      pool.sort((a, b) => a.sc - b.sc);
-      const picked = [];
-      const seen = new Set();
-      const pushItem = (x) => { if (!seen.has(x.hash)) { seen.add(x.hash); picked.push(x); } };
-      pool.filter(x => x.quality === '4K').slice(0, 4).forEach(pushItem);
-      pool.filter(x => x.quality === '1080P').slice(0, 4).forEach(pushItem);
-      pool.forEach(x => { if (picked.length < 8) pushItem(x); });
-      picked.sort((a, b) => a.sc - b.sc);
-      const labelCounts = new Map();
-      return picked.slice(0, 8).map((item, idx) => {
-        const sizeLabel = item.sizeGb > 0 ? ` (${item.sizeGb.toFixed(1)} GB)` : '';
-        const baseName = `Torrentio ⚡${sizeLabel}`;
-        const labelKey = `${baseName}:${item.quality}`;
-        const count = (labelCounts.get(labelKey) || 0) + 1;
-        labelCounts.set(labelKey, count);
-        const displayName = count > 1 || !sizeLabel ? `${baseName} #${count > 1 ? count : idx + 1}` : baseName;
-        const qParams = [
-          Number.isInteger(Number(item.s.fileIdx)) ? `file=${Number(item.s.fileIdx)}` : '',
-          'audio=aac&transcode=1',
-          `lang=${encodeURIComponent(cleanLang)}`,
-          item.isMultiAudio ? 'multiaudio=1' : '',
-        ].filter(Boolean).join('&');
-        return {
-          name: displayName,
-          quality: item.quality,
-          seeders: item.seeders,
-          kind: 'mp4',
-          src: `${selfUrl}/stream/${item.hash}?${qParams}`,
-          group: 'dedicated',
-          steady: true,
-          verifiedLive: true,
-          isSelfDebrid: true,
-        };
-      });
-    } catch {
-      return [];
-    }
-  }
-
   async function fetchFsPlusArchiveSources(archiveMeta, isShow, seasonNum, episodeNum) {
     if (!archiveMeta || (!archiveMeta.title && !archiveMeta.tmdbId)) {
       return { sources: [], subtitles: [] };
@@ -1165,26 +1090,29 @@
     }
   }
 
-  async function resolveStreamSources(imdbId, isShow, seasonNum, episodeNum, onBackgroundRefine, preferredLang = 'en', archiveMeta = null) {
+  async function resolveStreamSources(imdbId, isShow, seasonNum, episodeNum, onBackgroundRefine, preferredLang = 'en', archiveMeta = null, embedOpts = null) {
     const priorityMode = getStreamPriorityMode();
-    const embedFallbacks = buildEmbedFallbackServers(imdbId, isShow, seasonNum, episodeNum);
+    const resolvedTmdbId = await resolveTmdbId(imdbId, isShow, embedOpts?.tmdbId || archiveMeta?.tmdbId);
+    const activeEmbedOpts = {
+      ...(embedOpts || {}),
+      tmdbId: resolvedTmdbId || embedOpts?.tmdbId || archiveMeta?.tmdbId || '',
+    };
+    const embedFallbacks = buildEmbedFallbackServers(activeEmbedOpts, isShow, seasonNum, episodeNum);
 
     if (priorityMode === 'embeds-first') {
-      // Launch instant CORS-friendly embed immediately while still letting addons refine background server list
       if (typeof onBackgroundRefine === 'function') {
         fetchStremioAddonStreams(imdbId, isShow, seasonNum, episodeNum).then((addonStreams) => {
           if (addonStreams.length > 0) {
-            onBackgroundRefine(buildNormalizedServerList([...embedFallbacks, ...addonStreams], imdbId, isShow, seasonNum, episodeNum));
+            onBackgroundRefine(buildNormalizedServerList([...embedFallbacks, ...addonStreams], activeEmbedOpts, isShow, seasonNum, episodeNum));
           }
         }).catch(() => {});
       }
-      return buildNormalizedServerList([], imdbId, isShow, seasonNum, episodeNum);
+      return buildNormalizedServerList([], activeEmbedOpts, isShow, seasonNum, episodeNum);
     }
 
-    // 1. Auto-query PlusNet direct MP4 archive, Self-Debrid (:8081 / VPS) + Torrentio, and Stremio/Debrid addons in parallel
-    const [archiveRes, selfDebridStreams, addonStreams] = await Promise.all([
+    // 1. Auto-query PlusNet direct MP4 archive and any user-configured Stremio/Debrid addons in parallel
+    const [archiveRes, addonStreams] = await Promise.all([
       fetchFsPlusArchiveSources(archiveMeta, isShow, seasonNum, episodeNum).catch(() => ({ sources: [], subtitles: [] })),
-      fetchTorrentioSelfDebridStreams(imdbId, isShow, seasonNum, episodeNum, preferredLang).catch(() => []),
       fetchStremioAddonStreams(imdbId, isShow, seasonNum, episodeNum).catch(() => []),
     ]);
     if (archiveMeta && Array.isArray(archiveRes.subtitles) && archiveRes.subtitles.length > 0) {
@@ -1193,7 +1121,7 @@
     const addonDirect = addonStreams.filter(s => s.kind !== 'embed');
     const addonEmbeds = addonStreams.filter(s => s.kind === 'embed');
 
-    let candidateHls = [...(archiveRes.sources || []), ...selfDebridStreams, ...addonDirect];
+    let candidateHls = [...(archiveRes.sources || []), ...addonDirect];
     let apiSucceeded = false;
 
     // 2. Try local Vite /api/sources proxy or custom/configured CORS API proxy
@@ -1241,13 +1169,13 @@
         const preflightPromise = preflightHlsCandidates(candidateHls);
         preflightPromise.then((verifiedHls) => {
           if (verifiedHls.length > 0) {
-            onBackgroundRefine(buildNormalizedServerList([...verifiedHls, ...addonEmbeds], imdbId, isShow, seasonNum, episodeNum));
+            onBackgroundRefine(buildNormalizedServerList([...verifiedHls, ...addonEmbeds], activeEmbedOpts, isShow, seasonNum, episodeNum));
           }
         }).catch(() => {});
 
         if (immediatePrimary.length > 0) {
           const quickBackups = candidateHls.filter(s => s.group !== 'dedicated' && !s.steady).slice(0, 3);
-          return buildNormalizedServerList([...immediatePrimary, ...quickBackups, ...addonEmbeds], imdbId, isShow, seasonNum, episodeNum);
+          return buildNormalizedServerList([...immediatePrimary, ...quickBackups, ...addonEmbeds], activeEmbedOpts, isShow, seasonNum, episodeNum);
         }
 
         const fastVerified = await Promise.race([
@@ -1255,16 +1183,16 @@
           new Promise(resolve => setTimeout(() => resolve(null), 1200))
         ]);
         if (Array.isArray(fastVerified) && fastVerified.length > 0) {
-          return buildNormalizedServerList([...fastVerified, ...addonEmbeds], imdbId, isShow, seasonNum, episodeNum);
+          return buildNormalizedServerList([...fastVerified, ...addonEmbeds], activeEmbedOpts, isShow, seasonNum, episodeNum);
         }
         if (apiSucceeded) {
-          return buildNormalizedServerList([...candidateHls.slice(0, 4), ...addonEmbeds], imdbId, isShow, seasonNum, episodeNum);
+          return buildNormalizedServerList([...candidateHls.slice(0, 4), ...addonEmbeds], activeEmbedOpts, isShow, seasonNum, episodeNum);
         }
       }
 
       const verifiedHls = await preflightHlsCandidates(candidateHls);
       if (verifiedHls.length > 0) {
-        return buildNormalizedServerList([...verifiedHls, ...addonEmbeds], imdbId, isShow, seasonNum, episodeNum);
+        return buildNormalizedServerList([...verifiedHls, ...addonEmbeds], activeEmbedOpts, isShow, seasonNum, episodeNum);
       }
     }
 
@@ -1280,13 +1208,13 @@
           new Promise(resolve => setTimeout(() => resolve([]), 1500))
         ]);
         if (Array.isArray(verifiedCached) && verifiedCached.length > 0) {
-          return buildNormalizedServerList([...verifiedCached, ...addonEmbeds], imdbId, isShow, seasonNum, episodeNum);
+          return buildNormalizedServerList([...verifiedCached, ...addonEmbeds], activeEmbedOpts, isShow, seasonNum, episodeNum);
         }
       }
     }
 
-    // 4. Instant CORS/iframe-safe embed servers (VidFast -> 2Embed -> VidLink) with zero dead 403 stalls
-    return buildNormalizedServerList(addonEmbeds, imdbId, isShow, seasonNum, episodeNum);
+    // 4. Vidora embed (4K/HD, dubbed audio, multi-language subtitles)
+    return buildNormalizedServerList(addonEmbeds, activeEmbedOpts, isShow, seasonNum, episodeNum);
   }
 
   const SUBTITLE_PREF_LANG_KEY = 'kaira:subtitles:lang';
@@ -2476,7 +2404,7 @@
           const sourcesData = animeRes ? animeRes.data : null;
           if (sessionId !== activeWatchSessionId) return;
 
-          const serverList = (sourcesData && Array.isArray(sourcesData.sources) ? sourcesData.sources : [])
+          const directAnimeServers = (sourcesData && Array.isArray(sourcesData.sources) ? sourcesData.sources : [])
             .filter(s => s && s.name && s.src)
             .map(s => {
               const src = String(s.src).startsWith('/api/') && animeRes?.usedProxy && animeRes?.proxyBase
@@ -2484,6 +2412,11 @@
                 : s.src;
               return { ...s, src, name: s.name === 'Flicx' ? 'Kaira' : s.name };
             });
+
+          const savedEntry = getContinueWatchingBySlug(titleSlug);
+          const savedStart = urlParams.get('restart') === '1' ? 0 : getResumeTimeForEntry(savedEntry, 1, episode);
+          const vidoraAnime = buildEmbedFallbackServers({ isAnime: true, malId: animeId, dub: isDub, startAt: savedStart }, true, 1, episode);
+          const serverList = [...directAnimeServers, ...vidoraAnime];
 
           if (serverList.length === 0) {
             renderPlayerError(
@@ -2547,10 +2480,12 @@
           isAnime: isAnimeRoute,
           _archiveSubtitles: [],
         };
+        const savedEntry = getContinueWatchingBySlug(titleSlug);
+        const savedStart = urlParams.get('restart') === '1' ? 0 : getResumeTimeForEntry(savedEntry, season, episode);
         const serverList = await resolveStreamSources(imdbId, isShow, season, episode, (refinedList) => {
           if (sessionId !== activeWatchSessionId || !activePlayerHandle) return;
           activePlayerHandle.updateServers(refinedList);
-        }, preferredLang, archiveMeta);
+        }, preferredLang, archiveMeta, { tmdbId: titleInfo.tmdbId || '', startAt: savedStart });
         if (archiveMeta._archiveSubtitles.length > 0) {
           titleInfo._archiveSubtitles = archiveMeta._archiveSubtitles;
         }
@@ -2837,9 +2772,7 @@
                         ${buildServerMenuItemsHtml(servers, currentServerIndex)}
                       </div>
                       <div style="padding:0.45rem 0.75rem 0.2rem;font-size:0.68rem;line-height:1.35;color:rgba(255,255,255,0.52);border-top:1px solid rgba(255,255,255,0.08);margin-top:0.25rem;">
-                        ${typeof window !== 'undefined' && window.electronAPI
-                          ? 'Desktop AdBlock &amp; Popup Shield active.'
-                          : 'Dedicated sources are ad-free; embeds are blocked from ads in Kaira Desktop.'}
+                        Direct streams play natively; Vidora provides 4K/HD, dubs, and subtitles.
                       </div>
                     </div>
                   </div>
@@ -3294,6 +3227,42 @@
           updatedAt: now
         });
       }
+
+      const onVidoraMessage = (event) => {
+        if (isDestroyed || !isEmbedMode || event.origin !== 'https://vidora.ac') return;
+        const msg = event.data;
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'PLAYER_EVENT' && msg.data) {
+          const cur = Number(msg.data.currentTime);
+          const dur = Number(msg.data.duration);
+          if (Number.isFinite(cur) && cur >= CONTINUE_WATCHING_MIN_SECONDS && Number.isFinite(dur) && dur > 0) {
+            upsertContinueWatchingProgress({
+              slug: titleSlug,
+              title: cleanTitle,
+              kind: isAnimeRoute ? 'anime' : (isShow ? 'show' : 'movie'),
+              imdbId: imdbId || undefined,
+              year: yearStr || '',
+              poster: posterUrl || '',
+              still: stillUrl || '',
+              tone: toneHex,
+              rating: ratingText || '',
+              genre: genresList[0] || '',
+              watchUrl: canonicalWatchUrl,
+              detailUrl: canonicalDetailUrl,
+              season: isShow ? seasonNum : undefined,
+              episode: (isShow || isAnimeRoute) ? episodeNum : undefined,
+              currentTime: cur,
+              duration: dur,
+              mode: 'embed',
+              serverName: 'Vidora',
+              updatedAt: Date.now()
+            });
+          }
+        } else if (msg.type === 'MEDIA_DATA' && msg.data && typeof msg.data === 'object') {
+          try { localStorage.setItem('vidoraProgress', JSON.stringify(msg.data)); } catch {}
+        }
+      };
+      window.addEventListener('message', onVidoraMessage);
 
       if (resumeRestartBtn) {
         resumeRestartBtn.onclick = (e) => {
@@ -4104,10 +4073,9 @@
         bufferingEl.style.display = 'block';
         renderActiveSubtitleCue();
 
-        // Stall guard: give Self-Debrid/WebTorrent streams time to discover peers & buffer, fail fast on unverified externals
-        const isSelfDebridStream = Boolean(source.isSelfDebrid || String(streamUrl).includes(':8081'));
-        const isFastFailUnverified = !isSelfDebridStream && source.group === 'external' && !source.steady && !source.verifiedLive;
-        const stallTimeoutMs = isSelfDebridStream ? 32000 : (isFastFailUnverified ? 5500 : (isAppleMobile ? 18000 : 12000));
+        // Stall guard: fail fast on unverified externals, give dedicated streams generous buffer time
+        const isFastFailUnverified = source.group === 'external' && !source.steady && !source.verifiedLive;
+        const stallTimeoutMs = isFastFailUnverified ? 5500 : (isAppleMobile ? 18000 : 12000);
         const armStallTimer = (ms) => {
           clearTimeout(streamLoadTimer);
           streamLoadTimer = setTimeout(() => {
@@ -4128,7 +4096,7 @@
         function attachNativeHls(retryWithoutCors) {
           if (isDestroyed || token !== activeStreamToken || !videoEl.isConnected) return;
           clearNativeStreamListeners();
-          armStallTimer(isSelfDebridStream ? 32000 : (isFastFailUnverified ? 7000 : 18000));
+          armStallTimer(isFastFailUnverified ? 7000 : 18000);
           if (retryWithoutCors) {
             videoEl.removeAttribute('crossorigin');
           } else {
@@ -5766,6 +5734,7 @@
         clearInterval(upNextCountdownTimer);
         upNextCountdownTimer = null;
         window.removeEventListener('pagehide', onPageHideSave);
+        window.removeEventListener('message', onVidoraMessage);
         document.removeEventListener('visibilitychange', onVisibilitySave);
         document.removeEventListener('fullscreenchange', onFullscreenChange);
         document.removeEventListener('webkitfullscreenchange', onFullscreenChange);

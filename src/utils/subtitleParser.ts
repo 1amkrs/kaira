@@ -112,66 +112,75 @@ export function getActiveSubtitleText(cues: SubtitleCue[], currentTime: number):
   return active.join('\n');
 }
 
+export interface VidoraEmbedOptions {
+  tmdbId?: string | number;
+  malId?: string | number;
+  isAnime?: boolean;
+  dub?: boolean;
+  startAt?: number;
+}
+
 export function buildEmbedFallbackServers(
-  imdbId: string,
-  isShow: boolean,
+  idOrOpts: string | number | VidoraEmbedOptions,
+  isShow = false,
   season = 1,
   episode = 1
 ): StreamSourceItem[] {
-  const cleanImdb = String(imdbId || '').trim();
-  if (!/^tt\d+$/i.test(cleanImdb)) return [];
+  const opts: VidoraEmbedOptions =
+    idOrOpts && typeof idOrOpts === 'object' ? idOrOpts : { tmdbId: idOrOpts };
   const s = Math.max(1, Number(season) || 1);
   const e = Math.max(1, Number(episode) || 1);
-  const enc = encodeURIComponent(cleanImdb);
+  const params = new URLSearchParams({
+    primaryColor: 'ffa750',
+    secondaryColor: '262626',
+    iconColor: 'ffffff',
+    title: 'false',
+    poster: 'true',
+    autoplay: 'true',
+  });
+  const startSec = Math.floor(Number(opts.startAt) || 0);
+  if (startSec >= 5) params.set('startAt', String(startSec));
 
-  if (isShow) {
+  if (opts.isAnime) {
+    const cleanMal = String(opts.malId || '').trim();
+    if (!/^\d+$/.test(cleanMal)) return [];
+    params.set('fallback', 'true');
+    const mode = opts.dub ? 'dub' : 'sub';
     return [
       {
-        name: 'VidFast',
+        name: 'Vidora',
         kind: 'embed',
-        src: `https://vidfast.pro/tv/${enc}/${s}/${e}`,
-        quality: 'HD',
-        group: 'embed'
+        src: `https://vidora.ac/anime/${encodeURIComponent(cleanMal)}/${e}/${mode}?${params.toString()}`,
+        quality: '4K',
+        group: 'embed',
       },
+    ];
+  }
+
+  const cleanTmdb = String(opts.tmdbId || '').trim();
+  if (!/^\d+$/.test(cleanTmdb)) return [];
+  const enc = encodeURIComponent(cleanTmdb);
+  if (isShow) {
+    params.set('nextbutton', 'true');
+    return [
       {
-        name: 'VidLink',
+        name: 'Vidora',
         kind: 'embed',
-        src: `https://vidlink.pro/tv/${enc}/${s}/${e}`,
-        quality: 'HD',
-        group: 'embed'
+        src: `https://vidora.ac/tv/${enc}/${s}/${e}?${params.toString()}`,
+        quality: '4K',
+        group: 'embed',
       },
-      {
-        name: '2Embed',
-        kind: 'embed',
-        src: `https://www.2embed.cc/embedtv/${enc}?s=${s}&e=${e}`,
-        quality: 'HD',
-        group: 'embed'
-      }
     ];
   }
 
   return [
     {
-      name: 'VidFast',
+      name: 'Vidora',
       kind: 'embed',
-      src: `https://vidfast.pro/movie/${enc}`,
-      quality: 'HD',
-      group: 'embed'
+      src: `https://vidora.ac/movie/${enc}?${params.toString()}`,
+      quality: '4K',
+      group: 'embed',
     },
-    {
-      name: 'VidLink',
-      kind: 'embed',
-      src: `https://vidlink.pro/movie/${enc}`,
-      quality: 'HD',
-      group: 'embed'
-    },
-    {
-      name: '2Embed',
-      kind: 'embed',
-      src: `https://www.2embed.cc/embed/${enc}`,
-      quality: 'HD',
-      group: 'embed'
-    }
   ];
 }
 

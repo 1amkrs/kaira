@@ -66,22 +66,28 @@ Line two
   assert.equal(getActiveSubtitleText(cues, 17.0), '');
 });
 
-test('buildEmbedFallbackServers builds IMDb-native movie and TV embed URLs cleanly', () => {
-  const movieServers = buildEmbedFallbackServers('tt33764258', false);
-  assert.equal(movieServers.length, 3);
-  assert.deepEqual(movieServers.map(s => s.name), ['VidFast', 'VidLink', '2Embed']);
-  assert.ok(movieServers.every(s => s.kind === 'embed'));
-  assert.equal(movieServers[0].src, 'https://vidfast.pro/movie/tt33764258');
-  assert.equal(movieServers[1].src, 'https://vidlink.pro/movie/tt33764258');
-  assert.equal(movieServers[2].src, 'https://www.2embed.cc/embed/tt33764258');
+test('buildEmbedFallbackServers builds Vidora movie, TV, and anime URLs cleanly', () => {
+  const movieServers = buildEmbedFallbackServers('157336', false);
+  assert.equal(movieServers.length, 1);
+  assert.equal(movieServers[0].name, 'Vidora');
+  assert.equal(movieServers[0].kind, 'embed');
+  assert.ok(movieServers[0].src.startsWith('https://vidora.ac/movie/157336?'));
+  assert.ok(movieServers[0].src.includes('primaryColor=ffa750'));
 
-  const tvServers = buildEmbedFallbackServers('tt7631058', true, 2, 4);
-  assert.equal(tvServers.length, 3);
-  assert.deepEqual(tvServers.map(s => s.name), ['VidFast', 'VidLink', '2Embed']);
-  assert.equal(tvServers[0].src, 'https://vidfast.pro/tv/tt7631058/2/4');
-  assert.equal(tvServers[1].src, 'https://vidlink.pro/tv/tt7631058/2/4');
-  assert.equal(tvServers[2].src, 'https://www.2embed.cc/embedtv/tt7631058?s=2&e=4');
+  const tvServers = buildEmbedFallbackServers({ tmdbId: 94997, startAt: 120 }, true, 2, 4);
+  assert.equal(tvServers.length, 1);
+  assert.equal(tvServers[0].name, 'Vidora');
+  assert.ok(tvServers[0].src.startsWith('https://vidora.ac/tv/94997/2/4?'));
+  assert.ok(tvServers[0].src.includes('nextbutton=true'));
+  assert.ok(tvServers[0].src.includes('startAt=120'));
 
+  const animeServers = buildEmbedFallbackServers({ isAnime: true, malId: 16498, dub: false }, true, 1, 3);
+  assert.equal(animeServers.length, 1);
+  assert.equal(animeServers[0].name, 'Vidora');
+  assert.ok(animeServers[0].src.startsWith('https://vidora.ac/anime/16498/3/sub?'));
+  assert.ok(animeServers[0].src.includes('fallback=true'));
+
+  assert.deepEqual(buildEmbedFallbackServers('tt0816692', false), []);
   assert.deepEqual(buildEmbedFallbackServers('invalid', false), []);
 });
 

@@ -60,20 +60,4 @@ async function ensureElectron() {
   console.log('[desktop/ensure-runtime] Electron binary ready.');
 }
 
-function ensureFfmpeg() {
-  try {
-    const ffmpegPath = require(require.resolve('ffmpeg-static', { paths: [desktopRoot] }));
-    if (typeof ffmpegPath === 'string' && fs.existsSync(ffmpegPath)) return;
-    const pkgDir = path.dirname(require.resolve('ffmpeg-static/package.json', { paths: [desktopRoot] }));
-    const installer = path.join(pkgDir, 'install.js');
-    if (fs.existsSync(installer)) {
-      console.log('[desktop/ensure-runtime] Downloading ffmpeg-static binary...');
-      spawnSync(process.execPath, [installer], { stdio: 'inherit', cwd: pkgDir });
-    }
-  } catch {
-    // optional dependency
-  }
-}
-
 await ensureElectron();
-ensureFfmpeg();

@@ -290,10 +290,6 @@ export function prepareServedHtml(html: string, routePath = '/'): string {
       `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${client}" crossorigin="anonymous"></script></head>`
     );
   }
-  const selfDebridBase = (process.env.VITE_SELF_DEBRID_URL || process.env.KAIRA_SELF_DEBRID_URL || '').trim().replace(/\/$/, '');
-  if (selfDebridBase && !out.includes('__KAIRA_SELF_DEBRID__')) {
-    out = out.replace('</head>', `<script>window.__KAIRA_SELF_DEBRID__=${JSON.stringify(selfDebridBase)};</script></head>`);
-  }
   if (!out.includes('flicx-interactive.js')) {
     out = out.replace('</body>', '<script src="/flicx-interactive.js"></script></body>');
   }

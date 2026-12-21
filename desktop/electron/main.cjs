@@ -1,5 +1,4 @@
 const { app, BrowserWindow, ipcMain, screen, shell, globalShortcut, session } = require('electron');
-const Module = require('node:module');
 const path = require('path');
 const {
   EMBED_AD_SHIELD_SCRIPT,
@@ -29,8 +28,6 @@ app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
 
 let mainWindow = null;
 let ambientProcess = null;
-let selfDebridInstance = null;
-let selfDebridStarting = null;
 let desktopAppServer = null;
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -50,87 +47,6 @@ const AMBIENT_DIR = process.platform === 'win32'
   : '/opt/tvos/ambient';
 
 const isDev = process.env.NODE_ENV === 'development';
-const SELF_DEBRID_PORT = Number(process.env.SELF_DEBRID_PORT || 8081);
-
-async function startSelfDebrid() {
-  if (selfDebridInstance) return selfDebridInstance;
-  if (selfDebridStarting) return selfDebridStarting;
-
-  const moduleCandidates = [
-    path.join(__dirname, '..', 'server', 'self-debrid.mjs'),
-    path.join(__dirname.replace('app.asar', 'app.asar.unpacked'), '..', 'server', 'self-debrid.mjs'),
-    path.join(process.cwd(), 'server', 'self-debrid.mjs'),
-  ];
-  const modulePath = moduleCandidates.find((p) => fs.existsSync(p));
-  if (!modulePath) {
-    console.warn('[Electron Main] Self-Debrid module not found. Checked:', moduleCandidates.join(', '));
-    return null;
-  }
-
-  selfDebridStarting = (async () => {
-    try {
-      // fs-native-extensions ships a native N-API addon that crashes Electron 34's V8/BoringSSL process;
-      // random-access-file cleanly falls back to Node's built-in fs when it throws MODULE_NOT_FOUND.
-      if (!Module._kairaPatchedFsNativeExt) {
-        const origLoad = Module._load;
-        Module._load = function patchedLoad(request, parent, isMain) {
-          if (request === 'fs-native-extensions' || request.startsWith('fs-native-extensions/')) {
-            const err = new Error('Skipped fs-native-extensions under Electron');
-            err.code = 'MODULE_NOT_FOUND';
-            throw err;
-          }
-          return origLoad.apply(this, arguments);
-        };
-        Module._kairaPatchedFsNativeExt = true;
-      }
-
-      const mod = await import(url.pathToFileURL(modulePath).href);
-      const cacheDir = path.join(app.getPath('userData'), 'self-debrid-cache');
-      const inst = mod.createSelfDebridServer({ cacheDir });
-      const started = await new Promise((resolve, reject) => {
-        const onError = (err) => {
-          if (err && err.code === 'EADDRINUSE') {
-            console.log(`[Electron Main] Self-Debrid port ${SELF_DEBRID_PORT} already active externally.`);
-            resolve(false);
-            return;
-          }
-          reject(err);
-        };
-        inst.server.once('error', onError);
-        inst.server.listen(SELF_DEBRID_PORT, '127.0.0.1', () => {
-          inst.server.removeListener('error', onError);
-          console.log(`[Electron Main] Embedded Self-Debrid WebTorrent server listening on http://127.0.0.1:${SELF_DEBRID_PORT}`);
-          resolve(true);
-        });
-      });
-
-      if (!started) {
-        try { await inst.close(); } catch {}
-        return null;
-      }
-      selfDebridInstance = inst;
-      return inst;
-    } catch (err) {
-      console.warn('[Electron Main] Failed to start embedded Self-Debrid:', err?.message || err);
-      return null;
-    } finally {
-      selfDebridStarting = null;
-    }
-  })();
-
-  return selfDebridStarting;
-}
-
-function stopSelfDebrid() {
-  if (selfDebridInstance) {
-    const inst = selfDebridInstance;
-    selfDebridInstance = null;
-    try {
-      console.log('[Electron Main] Stopping embedded Self-Debrid server');
-      inst.close().catch(() => {});
-    } catch {}
-  }
-}
 
 function resolveDesktopDistDir() {
   const candidates = [
@@ -277,7 +193,7 @@ function startDesktopStaticServer() {
         const reqPath = decodeURIComponent(rawReqUrl.split('?')[0]);
         const clean = reqPath.replace(/^\/+/, '').replace(/\/+$/, '');
         if (!clean) {
-          return serveHtmlWithSelfDebrid(path.join(distDir, 'index.html'), res);
+          return serveHtmlFile(path.join(distDir, 'index.html'), res);
         }
         const safeRel = path.normalize(clean).replace(/^(\.\.(\/|\\|$))+/, '');
         const cands = [
@@ -296,7 +212,7 @@ function startDesktopStaticServer() {
           return res.end('Not Found');
         }
         if (hit.endsWith('.html')) {
-          return serveHtmlWithSelfDebrid(hit, res);
+          return serveHtmlFile(hit, res);
         }
         const ext = path.extname(hit).toLowerCase();
         res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'application/octet-stream' });
@@ -307,21 +223,14 @@ function startDesktopStaticServer() {
       }
     });
 
-    function serveHtmlWithSelfDebrid(filePath, res) {
+    function serveHtmlFile(filePath, res) {
       fs.readFile(filePath, 'utf-8', (err, html) => {
         if (err) {
           res.writeHead(404, { 'Content-Type': 'text/plain' });
           return res.end('Not Found');
         }
-        let out = html;
-        if (!out.includes('__KAIRA_SELF_DEBRID__')) {
-          out = out.replace(
-            '</head>',
-            `<script>window.__KAIRA_SELF_DEBRID__="http://127.0.0.1:${SELF_DEBRID_PORT}";</script></head>`
-          );
-        }
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(out);
+        res.end(html);
       });
     }
 
@@ -941,29 +850,6 @@ ipcMain.handle('media-control', async (event, { action, value }) => {
   }
 });
 
-// Self-Debrid IPC Handlers
-ipcMain.handle('get-self-debrid-status', async () => {
-  return {
-    running: selfDebridInstance !== null,
-    port: SELF_DEBRID_PORT,
-    url: `http://127.0.0.1:${SELF_DEBRID_PORT}`,
-  };
-});
-
-ipcMain.handle('start-self-debrid', async () => {
-  await startSelfDebrid();
-  return {
-    success: true,
-    running: selfDebridInstance !== null,
-    url: `http://127.0.0.1:${SELF_DEBRID_PORT}`,
-  };
-});
-
-ipcMain.handle('stop-self-debrid', async () => {
-  stopSelfDebrid();
-  return { success: true, running: false };
-});
-
 // ==============================================================================
 // 5. Companion Remote WebSocket & HTTP Server
 // ==============================================================================
@@ -1325,7 +1211,6 @@ ipcMain.handle('get-remote-server-info', async () => {
 // App Lifecycle
 app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return;
-  await startSelfDebrid();
   await createMainWindow();
   startRemoteServer();
 
@@ -1335,13 +1220,11 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
-  stopSelfDebrid();
   stopRemoteServer();
   stopDesktopStaticServer();
 });
 
 app.on('window-all-closed', () => {
-  stopSelfDebrid();
   stopRemoteServer();
   stopDesktopStaticServer();
   if (ambientProcess) {

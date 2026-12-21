@@ -19,9 +19,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setUblockAntiPopup: (enabled) => ipcRenderer.invoke('ublock-toggle-popup', enabled),
   resetUblockStats: () => ipcRenderer.invoke('ublock-reset-stats'),
   controlMedia: (action, value) => ipcRenderer.invoke('media-control', { action, value }),
-  getSelfDebridStatus: () => ipcRenderer.invoke('get-self-debrid-status'),
-  startSelfDebrid: () => ipcRenderer.invoke('start-self-debrid'),
-  stopSelfDebrid: () => ipcRenderer.invoke('stop-self-debrid'),
   sendRemoteState: (state) => ipcRenderer.send('remote-state-sync', state),
   onRemoteCommand: (callback) => {
     const handler = (e, cmd) => callback(cmd);

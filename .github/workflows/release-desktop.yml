@@ -41,14 +41,13 @@ jobs:
       - name: Build production web bundle
         env:
           VITE_API_PROXY_URL: ${{ vars.KAIRA_API_PROXY_URL }}
-          VITE_SELF_DEBRID_URL: ${{ vars.KAIRA_SELF_DEBRID_URL }}
         run: npm run build:pages
 
       - name: Install desktop dependencies
         working-directory: desktop
         run: npm install --no-audit --no-fund
 
-      - name: Run Self-Debrid unit tests
+      - name: Run desktop unit tests
         working-directory: desktop
         run: npm test
 
