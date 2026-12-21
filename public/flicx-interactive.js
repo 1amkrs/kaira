@@ -8078,20 +8078,17 @@
 
   function positionNotificationsPopover(popover) {
     if (!popover) return;
-    const sb = document.getElementById('kaira-desktop-sidebar');
-    const sbBell = sb ? sb.querySelector('.notes-bell') : null;
-    const sbVisible = Boolean(
-      sb &&
-      sbBell &&
+    const topBell = document.querySelector('#kaira-atlantic-topbar .notes-bell');
+    const topBellVisible = Boolean(
+      topBell &&
       window.innerWidth >= 1024 &&
       document.body &&
       document.body.classList.contains('kaira-sidebar-enabled') &&
       !document.body.classList.contains('kaira-watching') &&
-      window.getComputedStyle(sb).display !== 'none'
+      window.getComputedStyle(topBell).display !== 'none'
     );
-    const bell = sbVisible ? sbBell : document.querySelector('.site-header .notes-bell, .notes-bell');
+    const bell = topBellVisible ? topBell : document.querySelector('.site-header .notes-bell, .notes-bell');
     const vw = window.innerWidth;
-    const vh = window.innerHeight;
     const margin = 12;
     const panelWidth = Math.min(360, vw - margin * 2);
 
@@ -8100,21 +8097,7 @@
     popover.style.maxWidth = `calc(100vw - ${margin * 2}px)`;
     popover.style.width = vw <= 540 ? 'auto' : panelWidth + 'px';
 
-    if (sbVisible) {
-      const sbRect = sb.getBoundingClientRect();
-      const bellRect = sbBell.getBoundingClientRect();
-      const desiredLeft = Math.round(sbRect.right + 12);
-      const maxLeft = Math.max(margin, vw - panelWidth - margin);
-      const actualHeight = Math.max(120, Math.round(popover.offsetHeight || 160));
-      const bottomEdge = Math.min(vh - margin, Math.max(actualHeight + margin, Math.round(bellRect.bottom)));
-      popover.style.left = Math.min(desiredLeft, maxLeft) + 'px';
-      popover.style.right = 'auto';
-      popover.style.top = Math.max(margin, bottomEdge - actualHeight) + 'px';
-      popover.style.transformOrigin = 'bottom left';
-      return;
-    }
-
-    const topPos = bell ? Math.round(bell.getBoundingClientRect().bottom + 12) : 72;
+    const topPos = bell ? Math.round(bell.getBoundingClientRect().bottom + 10) : 72;
     popover.style.top = topPos + 'px';
     popover.style.transformOrigin = 'top right';
 
@@ -9616,7 +9599,30 @@
     if (document.getElementById('flicx-liquid-glass-styles')) return;
     const style = document.createElement('style');
     style.id = 'flicx-liquid-glass-styles';
+    const geistFontUrl = withBasePath('/fonts/Geist-Variable.woff2');
     style.textContent = `
+      /* Global Geist Variable Font (bundled offline + web-safe) */
+      @font-face {
+        font-family: 'Geist';
+        font-style: normal;
+        font-weight: 100 900;
+        font-display: swap;
+        src: url('${geistFontUrl}') format('woff2');
+      }
+      :root, html, body {
+        --font-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif !important;
+        --font-inter: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif !important;
+        --font-mona: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif !important;
+      }
+      html, body, button, input, select, textarea, h1, h2, h3, h4, h5, h6, a, p, span, li, label {
+        font-family: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      body {
+        font-family: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif !important;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+
       /* Ensure absolute nav container centering */
       nav[aria-label="Primary"].absolute,
       .site-header nav.absolute {
@@ -12448,13 +12454,14 @@
         contain-intrinsic-size: auto 320px;
       }
 
-      /* --- Desktop Collapsible Glass Sidebar (matches Kaira design system, >= 1024px) --- */
-      #kaira-desktop-sidebar {
+      /* --- Atlantic-inspired Desktop Sidebar (transparent on collapse, frosted glass on expand, >= 1024px) --- */
+      #kaira-desktop-sidebar,
+      #kaira-atlantic-topbar {
         display: none;
       }
       @media (min-width: 1024px) {
         body.kaira-sidebar-enabled {
-          --kaira-sidebar-w: 72px;
+          --kaira-sidebar-w: 76px;
         }
         body.kaira-sidebar-enabled.kaira-sidebar-expanded {
           --kaira-sidebar-w: 236px;
@@ -12462,6 +12469,8 @@
         body.kaira-sidebar-enabled:not(.kaira-watching) .site-header {
           display: none !important;
         }
+
+        /* Sidebar shell: NO background/border on collapse; frosted glass panel on expand */
         body.kaira-sidebar-enabled:not(.kaira-watching) #kaira-desktop-sidebar {
           display: flex !important;
           flex-direction: column !important;
@@ -12472,49 +12481,99 @@
           width: var(--kaira-sidebar-w) !important;
           z-index: 60 !important;
           box-sizing: border-box !important;
-          padding: 16px 12px 14px !important;
-          background: linear-gradient(180deg, rgba(13, 15, 21, 0.58) 0%, rgba(10, 12, 18, 0.50) 55%, rgba(9, 11, 16, 0.72) 100%) !important;
-          -webkit-backdrop-filter: blur(calc(28px * var(--blur-scale, 1))) saturate(1.85) !important;
-          backdrop-filter: blur(calc(28px * var(--blur-scale, 1))) saturate(1.85) !important;
-          border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
-          box-shadow:
-            inset -1px 0 0 rgba(255, 255, 255, 0.03),
-            12px 0 38px -22px rgba(0, 0, 0, 0.72) !important;
-          transition: width 0.28s cubic-bezier(0.16, 1, 0.3, 1), background 0.28s ease !important;
+          padding: 24px 0 22px !important;
+          background: transparent !important;
+          border-right: none !important;
+          box-shadow: none !important;
+          transition: width 0.26s cubic-bezier(0.22, 1, 0.36, 1) !important;
           overflow: visible !important;
           user-select: none !important;
           -webkit-user-select: none !important;
         }
-        body.kaira-sidebar-enabled.kaira-sidebar-expanded:not(.kaira-watching) #kaira-desktop-sidebar {
-          padding: 16px 14px 14px !important;
-          background: linear-gradient(180deg, rgba(16, 19, 27, 0.76) 0%, rgba(12, 14, 20, 0.72) 58%, rgba(10, 12, 17, 0.84) 100%) !important;
-        }
+        /* Frosted glass layer fades & slides in ONLY when expanded */
         body.kaira-sidebar-enabled:not(.kaira-watching) #kaira-desktop-sidebar::before {
           content: "" !important;
           position: absolute !important;
           inset: 0 !important;
           pointer-events: none !important;
-          background: linear-gradient(155deg, rgba(255, 255, 255, 0.075) 0%, rgba(255, 255, 255, 0.015) 32%, transparent 60%) !important;
           z-index: 0 !important;
+          background: linear-gradient(180deg, rgba(10, 12, 18, 0.72) 0%, rgba(7, 9, 14, 0.68) 55%, rgba(6, 8, 13, 0.78) 100%) !important;
+          -webkit-backdrop-filter: blur(28px) saturate(1.75) !important;
+          backdrop-filter: blur(28px) saturate(1.75) !important;
+          border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
+          box-shadow: 24px 0 48px -24px rgba(0, 0, 0, 0.78) !important;
+          opacity: 0 !important;
+          transform: translate3d(-100%, 0, 0) !important;
+          transition: opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1) !important;
         }
-        body.kaira-sidebar-enabled.kaira-watching #kaira-desktop-sidebar {
+        body.kaira-sidebar-enabled.kaira-sidebar-expanded:not(.kaira-watching) #kaira-desktop-sidebar {
+          padding: 24px 14px 22px !important;
+        }
+        body.kaira-sidebar-enabled.kaira-sidebar-expanded:not(.kaira-watching) #kaira-desktop-sidebar::before {
+          opacity: 1 !important;
+          transform: translate3d(0, 0, 0) !important;
+        }
+        body.kaira-sidebar-enabled.kaira-watching #kaira-desktop-sidebar,
+        body.kaira-sidebar-enabled.kaira-watching #kaira-atlantic-topbar {
           display: none !important;
         }
+
+        /* Full-bleed Hero runs directly behind transparent collapsed icons; left scrim keeps icons legible */
         body.kaira-sidebar-enabled:not(.kaira-watching) > main,
-        body.kaira-sidebar-enabled:not(.kaira-watching) .app-root > main,
+        body.kaira-sidebar-enabled:not(.kaira-watching) .app-root > main {
+          margin-left: 0 !important;
+          width: 100% !important;
+          max-width: none !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .hero::before {
+          content: "" !important;
+          position: absolute !important;
+          inset-block: 0 !important;
+          left: 0 !important;
+          width: 220px !important;
+          background: linear-gradient(90deg, rgba(0, 0, 0, 0.48) 0%, rgba(0, 0, 0, 0.16) 54%, transparent 100%) !important;
+          pointer-events: none !important;
+          z-index: 2 !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .hero .shell,
+        body.kaira-sidebar-enabled:not(.kaira-watching) main > .page > section:not(.hero),
+        body.kaira-sidebar-enabled:not(.kaira-watching) main > .page > .kaira-cw-section,
+        body.kaira-sidebar-enabled:not(.kaira-watching) main > .page > .over-backdrop,
+        body.kaira-sidebar-enabled:not(.kaira-watching) main > .page > .search-top,
+        body.kaira-sidebar-enabled:not(.kaira-watching) main > .page > .search-results,
         body.kaira-sidebar-enabled:not(.kaira-watching) > footer,
         body.kaira-sidebar-enabled:not(.kaira-watching) .app-root > footer {
-          margin-left: var(--kaira-sidebar-w) !important;
-          width: calc(100% - var(--kaira-sidebar-w)) !important;
-          max-width: none !important;
-          transition: margin-left 0.28s cubic-bezier(0.16, 1, 0.3, 1), width 0.28s cubic-bezier(0.16, 1, 0.3, 1) !important;
+          padding-left: var(--kaira-sidebar-w) !important;
+          box-sizing: border-box !important;
+          transition: padding-left 0.26s cubic-bezier(0.22, 1, 0.36, 1) !important;
         }
-        /* Tighten excessive top header offset on browse/detail pages when floating top bar is hidden */
         body.kaira-sidebar-enabled:not(.kaira-watching) .over-backdrop {
           padding-top: 2.25rem !important;
         }
         body.kaira-sidebar-enabled:not(.kaira-watching) .search-top {
           padding-top: 3rem !important;
+          padding-right: 84px !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .hero .shell {
+          padding-left: calc(var(--kaira-sidebar-w) + 28px) !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) main > .page > section:not(.hero) > .shell,
+        body.kaira-sidebar-enabled:not(.kaira-watching) main > .page > .over-backdrop .shell,
+        body.kaira-sidebar-enabled:not(.kaira-watching) main > .page > .search-top.shell,
+        body.kaira-sidebar-enabled:not(.kaira-watching) main > .page > .search-results.shell {
+          max-width: none !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) main > .page > .search-top.shell {
+          padding-left: calc(var(--kaira-sidebar-w) + 32px) !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) main > .page > .search-results.shell {
+          padding-left: calc(var(--kaira-sidebar-w) + 32px) !important;
+        }
+        /* Keep footer full width aligned after rail */
+        body.kaira-sidebar-enabled:not(.kaira-watching) > footer,
+        body.kaira-sidebar-enabled:not(.kaira-watching) .app-root > footer {
+          margin-left: 0 !important;
+          width: 100% !important;
         }
 
         #kaira-desktop-sidebar > * {
@@ -12524,121 +12583,110 @@
         #kaira-desktop-sidebar .kaira-sb-brand {
           display: flex !important;
           align-items: center !important;
+          justify-content: center !important;
           gap: 11px !important;
-          height: 44px !important;
-          padding: 0 5px !important;
-          margin-bottom: 22px !important;
-          border-radius: calc(0.875rem * var(--corner-scale, 1)) !important;
+          height: 46px !important;
+          padding: 0 !important;
+          margin-bottom: 12px !important;
           text-decoration: none !important;
           color: #ffffff !important;
-          justify-content: center !important;
-          transition: background-color 0.18s ease !important;
           flex-shrink: 0 !important;
         }
         body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-brand {
           justify-content: flex-start !important;
-          padding: 0 9px !important;
-        }
-        #kaira-desktop-sidebar .kaira-sb-brand:hover {
-          background: rgba(255, 255, 255, 0.05) !important;
+          padding: 0 8px !important;
         }
         #kaira-desktop-sidebar .kaira-sb-brand-mark {
-          width: 34px !important;
-          height: 34px !important;
-          flex: 0 0 34px !important;
+          width: 40px !important;
+          height: 40px !important;
+          flex: 0 0 40px !important;
           display: block !important;
+          filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.52)) !important;
         }
         #kaira-desktop-sidebar .kaira-sb-wordmark {
-          font-family: var(--font-inter), var(--font-sans) !important;
-          font-size: 17px !important;
+          font-family: 'Geist', ui-sans-serif, system-ui, sans-serif !important;
+          font-size: 20px !important;
           font-weight: 700 !important;
-          letter-spacing: -0.025em !important;
+          letter-spacing: -0.03em !important;
           line-height: 1 !important;
           color: #ffffff !important;
           white-space: nowrap !important;
-          overflow: hidden !important;
           display: none !important;
         }
         body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-wordmark {
           display: inline-block !important;
         }
 
+        /* Vertically centered middle icon rail (exact Atlantic geometry) */
         #kaira-desktop-sidebar .kaira-sb-scroll {
           display: flex !important;
           flex-direction: column !important;
+          justify-content: center !important;
           flex: 1 1 auto !important;
           min-height: 0 !important;
-          gap: 3px !important;
           overflow: visible !important;
         }
         #kaira-desktop-sidebar .kaira-sb-group {
           display: flex !important;
           flex-direction: column !important;
-          gap: 3px !important;
+          gap: 6px !important;
           margin: 0 !important;
           padding: 0 !important;
           list-style: none !important;
         }
-        #kaira-desktop-sidebar .kaira-sb-divider {
-          height: 1px !important;
-          margin: 14px 10px 10px !important;
-          background: rgba(255, 255, 255, 0.09) !important;
-          border: none !important;
-          flex-shrink: 0 !important;
-        }
-        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-divider {
+        /* LIBRARY section ONLY shown when expanded (matches collapsed screenshot pixel-for-pixel) */
+        #kaira-desktop-sidebar .kaira-sb-library-wrap {
           display: none !important;
+          margin-top: 22px !important;
         }
-        #kaira-desktop-sidebar .kaira-sb-heading {
-          display: none !important;
-          padding: 16px 14px 6px !important;
-          font-family: var(--font-inter), var(--font-sans) !important;
-          font-size: 10.5px !important;
-          font-weight: 700 !important;
-          line-height: 1.2 !important;
-          letter-spacing: 0.085em !important;
-          text-transform: uppercase !important;
-          color: rgba(255, 255, 255, 0.42) !important;
-          white-space: nowrap !important;
-        }
-        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-heading {
+        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-library-wrap {
           display: block !important;
         }
-        #kaira-desktop-sidebar .kaira-sb-spacer {
-          flex: 1 1 auto !important;
-          min-height: 12px !important;
+        #kaira-desktop-sidebar .kaira-sb-heading {
+          padding: 0 13px 8px !important;
+          font-family: 'Geist', ui-sans-serif, system-ui, sans-serif !important;
+          font-size: 11px !important;
+          font-weight: 600 !important;
+          line-height: 1.2 !important;
+          letter-spacing: 0.08em !important;
+          text-transform: uppercase !important;
+          color: rgba(255, 255, 255, 0.36) !important;
+          white-space: nowrap !important;
         }
         #kaira-desktop-sidebar .kaira-sb-bottom {
           display: flex !important;
           flex-direction: column !important;
-          gap: 3px !important;
+          gap: 6px !important;
           flex-shrink: 0 !important;
-          padding-top: 8px !important;
+          padding-top: 10px !important;
         }
 
+        /* Nav items: pure floating icons when collapsed (NO bg, NO border, NO pill!) */
         #kaira-desktop-sidebar .kaira-sb-item {
           position: relative !important;
           display: flex !important;
           align-items: center !important;
           justify-content: center !important;
           gap: 14px !important;
-          width: 48px !important;
-          height: 44px !important;
+          width: 46px !important;
+          height: 46px !important;
           margin: 0 auto !important;
           padding: 0 !important;
           border: none !important;
-          border-radius: calc(0.875rem * var(--corner-scale, 1)) !important;
+          border-radius: 14px !important;
           background: transparent !important;
-          color: rgba(255, 255, 255, 0.62) !important;
-          font-family: var(--font-inter), var(--font-sans) !important;
+          box-shadow: none !important;
+          color: rgba(255, 255, 255, 0.72) !important;
+          font-family: 'Geist', ui-sans-serif, system-ui, sans-serif !important;
           font-size: 14px !important;
           font-weight: 500 !important;
           line-height: 1.25 !important;
-          letter-spacing: -0.012em !important;
+          letter-spacing: -0.01em !important;
           text-decoration: none !important;
           cursor: pointer !important;
           box-sizing: border-box !important;
-          transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), width 0.28s cubic-bezier(0.16, 1, 0.3, 1) !important;
+          filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.55)) !important;
+          transition: background-color 0.18s ease, color 0.18s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1) !important;
           outline: none !important;
           appearance: none !important;
           -webkit-appearance: none !important;
@@ -12648,46 +12696,39 @@
           justify-content: flex-start !important;
           padding: 0 13px !important;
           margin: 0 !important;
+          filter: none !important;
         }
         #kaira-desktop-sidebar .kaira-sb-item:hover {
           color: #ffffff !important;
-          background: rgba(255, 255, 255, 0.08) !important;
+        }
+        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-item:hover {
+          background: rgba(255, 255, 255, 0.06) !important;
         }
         #kaira-desktop-sidebar .kaira-sb-item:active {
-          transform: scale(0.97) !important;
+          transform: scale(0.95) !important;
         }
         #kaira-desktop-sidebar .kaira-sb-item:focus-visible {
-          box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent, #ffa750) 80%, #fff) !important;
+          box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85) !important;
         }
+        /* Active on COLLAPSED: pure solid white icon, ZERO pill/bg/border */
         #kaira-desktop-sidebar .kaira-sb-item[aria-current="page"],
         #kaira-desktop-sidebar .kaira-sb-item.kaira-sb-active {
           color: #ffffff !important;
           font-weight: 600 !important;
-          background: rgba(255, 255, 255, 0.11) !important;
-          box-shadow:
-            inset 0 0 0 1px rgba(255, 255, 255, 0.08),
-            inset 0 1px 0 rgba(255, 255, 255, 0.13) !important;
+          background: transparent !important;
+          box-shadow: none !important;
         }
-        #kaira-desktop-sidebar .kaira-sb-item[aria-current="page"]::before {
-          content: "" !important;
-          position: absolute !important;
-          left: -12px !important;
-          top: 50% !important;
-          transform: translateY(-50%) !important;
-          width: 3px !important;
-          height: 20px !important;
-          border-radius: 0 999px 999px 0 !important;
-          background: var(--accent, #ffa750) !important;
-          box-shadow: 0 0 10px color-mix(in oklab, var(--accent, #ffa750) 55%, transparent) !important;
-          pointer-events: none !important;
-        }
-        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-item[aria-current="page"]::before {
-          left: -14px !important;
+        /* Active on EXPANDED: clean Atlantic translucent pill */
+        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-item[aria-current="page"],
+        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-item.kaira-sb-active {
+          background: rgba(255, 255, 255, 0.10) !important;
+          box-shadow: none !important;
         }
         #kaira-desktop-sidebar .kaira-sb-item[data-sb-active="true"] {
           color: var(--accent, #ffa750) !important;
+        }
+        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-item[data-sb-active="true"] {
           background: color-mix(in oklab, var(--accent, #ffa750) 14%, transparent) !important;
-          box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent, #ffa750) 32%, transparent) !important;
         }
 
         #kaira-desktop-sidebar .kaira-sb-icon {
@@ -12700,10 +12741,10 @@
           color: inherit !important;
         }
         #kaira-desktop-sidebar .kaira-sb-icon svg {
-          width: 21px !important;
-          height: 21px !important;
+          width: 22px !important;
+          height: 22px !important;
           display: block !important;
-          fill: currentColor !important;
+          overflow: visible !important;
         }
         #kaira-desktop-sidebar .kaira-sb-icon .kaira-ico-fill {
           display: none !important;
@@ -12722,11 +12763,11 @@
 
         #kaira-desktop-sidebar .kaira-sb-label {
           display: none !important;
-          font-family: var(--font-inter), var(--font-sans) !important;
+          font-family: 'Geist', ui-sans-serif, system-ui, sans-serif !important;
           font-size: 14px !important;
           font-weight: inherit !important;
           line-height: 1.25 !important;
-          letter-spacing: -0.012em !important;
+          letter-spacing: -0.01em !important;
           color: inherit !important;
           white-space: nowrap !important;
           overflow: hidden !important;
@@ -12736,85 +12777,65 @@
           display: inline-block !important;
         }
 
-        /* Guest / Settings profile button */
+        /* Guest / Settings profile circle (matches Atlantic screenshot) */
         #kaira-desktop-sidebar .kaira-sb-profile {
-          margin-top: 6px !important;
-          height: 48px !important;
+          margin-top: 2px !important;
+          height: 46px !important;
         }
         #kaira-desktop-sidebar .kaira-sb-avatar {
-          width: 34px !important;
-          height: 34px !important;
-          flex: 0 0 34px !important;
+          width: 36px !important;
+          height: 36px !important;
+          flex: 0 0 36px !important;
           border-radius: 9999px !important;
-          background: rgba(255, 255, 255, 0.09) !important;
-          border: 1px solid rgba(255, 255, 255, 0.14) !important;
-          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
+          background: rgba(255, 255, 255, 0.10) !important;
+          border: 1px solid rgba(255, 255, 255, 0.15) !important;
           display: inline-flex !important;
           align-items: center !important;
           justify-content: center !important;
-          color: rgba(255, 255, 255, 0.86) !important;
-          transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease !important;
+          color: rgba(255, 255, 255, 0.90) !important;
+          transition: background-color 0.18s ease, border-color 0.18s ease !important;
         }
         #kaira-desktop-sidebar .kaira-sb-profile:hover .kaira-sb-avatar {
-          background: rgba(255, 255, 255, 0.14) !important;
-          border-color: color-mix(in oklab, var(--accent, #ffa750) 58%, rgba(255, 255, 255, 0.25)) !important;
-          color: #ffffff !important;
+          background: rgba(255, 255, 255, 0.16) !important;
+          border-color: rgba(255, 255, 255, 0.28) !important;
         }
         #kaira-desktop-sidebar .kaira-sb-avatar svg {
           width: 18px !important;
           height: 18px !important;
-          fill: currentColor !important;
-        }
-        #kaira-desktop-sidebar .kaira-sb-profile-meta {
-          display: none !important;
-          flex-direction: column !important;
-          align-items: flex-start !important;
-          min-width: 0 !important;
-          gap: 1px !important;
-        }
-        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-profile-meta {
-          display: flex !important;
         }
         #kaira-desktop-sidebar .kaira-sb-profile-name {
-          font-family: var(--font-inter), var(--font-sans) !important;
-          font-size: 13.5px !important;
-          font-weight: 600 !important;
-          line-height: 1.2 !important;
-          color: #ffffff !important;
+          display: none !important;
+          font-family: 'Geist', ui-sans-serif, system-ui, sans-serif !important;
+          font-size: 14px !important;
+          font-weight: 500 !important;
+          color: rgba(255, 255, 255, 0.88) !important;
           white-space: nowrap !important;
         }
-        #kaira-desktop-sidebar .kaira-sb-profile-sub {
-          font-family: var(--font-inter), var(--font-sans) !important;
-          font-size: 11px !important;
-          font-weight: 500 !important;
-          line-height: 1.2 !important;
-          color: rgba(255, 255, 255, 0.48) !important;
-          white-space: nowrap !important;
+        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-profile-name {
+          display: inline-block !important;
         }
 
-        /* Floating tooltip label when rail is collapsed */
+        /* Atlantic floating tooltip label when rail is collapsed */
         body:not(.kaira-sidebar-expanded) #kaira-desktop-sidebar .kaira-sb-item::after {
           content: attr(data-tooltip) !important;
           position: absolute !important;
-          left: calc(100% + 14px) !important;
+          left: calc(100% + 12px) !important;
           top: 50% !important;
           transform: translateY(-50%) translateX(-4px) !important;
           padding: 6px 11px !important;
-          border-radius: calc(0.625rem * var(--corner-scale, 1)) !important;
-          background: rgba(16, 19, 27, 0.92) !important;
-          -webkit-backdrop-filter: blur(18px) saturate(1.6) !important;
-          backdrop-filter: blur(18px) saturate(1.6) !important;
-          border: 1px solid rgba(255, 255, 255, 0.14) !important;
+          border-radius: 10px !important;
+          background: rgba(22, 24, 28, 0.96) !important;
+          border: 1px solid rgba(255, 255, 255, 0.10) !important;
           box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.72) !important;
           color: #ffffff !important;
-          font-family: var(--font-inter), var(--font-sans) !important;
+          font-family: 'Geist', ui-sans-serif, system-ui, sans-serif !important;
           font-size: 12.5px !important;
-          font-weight: 600 !important;
+          font-weight: 500 !important;
           line-height: 1.2 !important;
           white-space: nowrap !important;
           pointer-events: none !important;
           opacity: 0 !important;
-          transition: opacity 0.15s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1) !important;
+          transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1) !important;
           z-index: 80 !important;
         }
         body:not(.kaira-sidebar-expanded) #kaira-desktop-sidebar .kaira-sb-item:hover::after,
@@ -12825,22 +12846,143 @@
         body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-item::after {
           display: none !important;
         }
+
+        /* --- Atlantic Top-Right Quick Search Pill & Circular Bell --- */
+        body.kaira-sidebar-enabled:not(.kaira-watching) #kaira-atlantic-topbar {
+          display: flex !important;
+          align-items: center !important;
+          gap: 10px !important;
+          position: fixed !important;
+          top: 20px !important;
+          right: 28px !important;
+          z-index: 55 !important;
+        }
+        #kaira-atlantic-topbar .kaira-qs-form {
+          display: flex !important;
+          align-items: center !important;
+          gap: 9px !important;
+          height: 42px !important;
+          width: 274px !important;
+          padding: 0 16px !important;
+          border-radius: 9999px !important;
+          background: rgba(0, 0, 0, 0.38) !important;
+          -webkit-backdrop-filter: blur(16px) saturate(1.5) !important;
+          backdrop-filter: blur(16px) saturate(1.5) !important;
+          border: 1px solid rgba(255, 255, 255, 0.13) !important;
+          box-sizing: border-box !important;
+          transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease, border-color 0.18s ease !important;
+        }
+        #kaira-atlantic-topbar .kaira-qs-form:focus-within {
+          width: 326px !important;
+          background: rgba(12, 14, 20, 0.68) !important;
+          border-color: rgba(255, 255, 255, 0.26) !important;
+        }
+        #kaira-atlantic-topbar.kaira-hide-qs .kaira-qs-form {
+          display: none !important;
+        }
+        #kaira-atlantic-topbar .kaira-qs-icon {
+          width: 16px !important;
+          height: 16px !important;
+          flex: 0 0 16px !important;
+          color: rgba(255, 255, 255, 0.62) !important;
+        }
+        #kaira-atlantic-topbar .kaira-qs-input {
+          flex: 1 1 auto !important;
+          min-width: 0 !important;
+          background: transparent !important;
+          border: none !important;
+          outline: none !important;
+          color: #ffffff !important;
+          font-family: 'Geist', ui-sans-serif, system-ui, sans-serif !important;
+          font-size: 13.5px !important;
+          font-weight: 450 !important;
+          padding: 0 !important;
+          margin: 0 !important;
+        }
+        #kaira-atlantic-topbar .kaira-qs-input::placeholder {
+          color: rgba(255, 255, 255, 0.56) !important;
+        }
+        #kaira-atlantic-topbar .kaira-top-bell {
+          width: 42px !important;
+          height: 42px !important;
+          border-radius: 9999px !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          background: rgba(0, 0, 0, 0.38) !important;
+          -webkit-backdrop-filter: blur(16px) saturate(1.5) !important;
+          backdrop-filter: blur(16px) saturate(1.5) !important;
+          border: 1px solid rgba(255, 255, 255, 0.13) !important;
+          color: rgba(255, 255, 255, 0.88) !important;
+          cursor: pointer !important;
+          padding: 0 !important;
+          transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.16s ease !important;
+        }
+        #kaira-atlantic-topbar .kaira-top-bell:hover {
+          background: rgba(255, 255, 255, 0.16) !important;
+          border-color: rgba(255, 255, 255, 0.25) !important;
+          color: #ffffff !important;
+        }
+        #kaira-atlantic-topbar .kaira-top-bell:active {
+          transform: scale(0.94) !important;
+        }
+        #kaira-atlantic-topbar .kaira-top-bell svg {
+          width: 18px !important;
+          height: 18px !important;
+        }
+
+        /* --- Atlantic UI Component Polish (Cards, Rail Arrows, Headings, Hero CTAs) --- */
+        body.kaira-sidebar-enabled:not(.kaira-watching) .section-title {
+          font-family: 'Geist', ui-sans-serif, system-ui, sans-serif !important;
+          font-weight: 600 !important;
+          letter-spacing: -0.02em !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .card-art {
+          border-radius: 10px !important;
+          box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08) !important;
+          transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1) !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .card:hover .card-art,
+        body.kaira-sidebar-enabled:not(.kaira-watching) .card-link:hover .card-art {
+          transform: translate3d(0, -4px, 0) scale(1.04) !important;
+          box-shadow:
+            0 22px 40px -14px rgba(0, 0, 0, 0.85),
+            inset 0 0 0 1px rgba(255, 255, 255, 0.28) !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .rail-arrow,
+        body.kaira-sidebar-enabled:not(.kaira-watching) button.rail-btn {
+          width: 32px !important;
+          height: 32px !important;
+          border-radius: 9999px !important;
+          background: rgba(255, 255, 255, 0.09) !important;
+          -webkit-backdrop-filter: blur(12px) !important;
+          backdrop-filter: blur(12px) !important;
+          border: 1px solid rgba(255, 255, 255, 0.12) !important;
+          transition: background-color 0.18s ease, transform 0.18s ease !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .rail-arrow:hover,
+        body.kaira-sidebar-enabled:not(.kaira-watching) button.rail-btn:hover {
+          background: rgba(255, 255, 255, 0.20) !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .hero-actions .capsule-btn {
+          border-radius: 9999px !important;
+          transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .hero-actions .capsule-btn:hover {
+          transform: scale(1.035) !important;
+        }
       }
       html[data-motion="reduce"] #kaira-desktop-sidebar,
+      html[data-motion="reduce"] #kaira-desktop-sidebar::before,
       html[data-motion="reduce"] #kaira-desktop-sidebar .kaira-sb-item,
-      html[data-motion="reduce"] body.kaira-sidebar-enabled > main,
-      html[data-motion="reduce"] body.kaira-sidebar-enabled .app-root > main,
-      html[data-motion="reduce"] body.kaira-sidebar-enabled > footer,
-      html[data-motion="reduce"] body.kaira-sidebar-enabled .app-root > footer {
+      html[data-motion="reduce"] #kaira-atlantic-topbar .kaira-qs-form {
         transition-duration: 0.01ms !important;
       }
       @media (prefers-reduced-motion: reduce) {
         #kaira-desktop-sidebar,
+        #kaira-desktop-sidebar::before,
         #kaira-desktop-sidebar .kaira-sb-item,
-        body.kaira-sidebar-enabled > main,
-        body.kaira-sidebar-enabled .app-root > main,
-        body.kaira-sidebar-enabled > footer,
-        body.kaira-sidebar-enabled .app-root > footer {
+        #kaira-atlantic-topbar .kaira-qs-form {
           transition-duration: 0.01ms !important;
         }
       }
@@ -14072,45 +14214,45 @@
     return p;
   }
 
-  // --- 12b. Desktop Collapsible Sidebar (Kaira Glass Rail, skips Discord & Apps) ---
+  // --- 12b. Desktop Sidebar (exact Atlantic layout, Kaira logo, frosted glass expand, Geist) ---
   const SIDEBAR_COLLAPSE_KEY = 'kaira:desktop:sidebar-collapsed';
   let desktopTvModeActive = false;
   let desktopSidebarBound = false;
 
-  const SIDEBAR_ICONS = {
-    homeLine: 'M219.31,108.68l-80-80a16,16,0,0,0-22.62,0l-80,80A15.87,15.87,0,0,0,32,120v96a8,8,0,0,0,8,8h64a8,8,0,0,0,8-8V160h32v56a8,8,0,0,0,8,8h64a8,8,0,0,0,8-8V120A15.87,15.87,0,0,0,219.31,108.68ZM208,208H160V152a8,8,0,0,0-8-8H104a8,8,0,0,0-8,8v56H48V120l80-80,80,80Z',
-    homeFill: 'M224,120v96a8,8,0,0,1-8,8H160a8,8,0,0,1-8-8V164a4,4,0,0,0-4-4H108a4,4,0,0,0-4,4v52a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V120a16,16,0,0,1,4.69-11.31l80-80a16,16,0,0,1,22.62,0l80,80A16,16,0,0,1,224,120Z',
-    searchLine: 'M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z',
-    searchFill: 'M232.49,215.51,185,168a92.12,92.12,0,1,0-17,17l47.53,47.54a12,12,0,0,0,17-17ZM44,112a68,68,0,1,1,68,68A68.07,68.07,0,0,1,44,112Z',
-    discoverLine: 'M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216ZM172.42,72.84l-64,32a8.05,8.05,0,0,0-3.58,3.58l-32,64A8,8,0,0,0,80,184a8.1,8.1,0,0,0,3.58-.84l64-32a8.05,8.05,0,0,0,3.58-3.58l32-64a8,8,0,0,0-10.74-10.74ZM138,138,97.89,158.11,118,118l40.15-20.07Z',
-    discoverFill: 'M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm51.58,57.79-32,64a8,8,0,0,1-3.58,3.58l-64,32a8,8,0,0,1-10.74-10.74l32-64a8,8,0,0,1,3.58-3.58l64-32a8,8,0,0,1,10.74,10.74ZM128,116a12,12,0,1,0,12,12A12,12,0,0,0,128,116Z',
-    moviesLine: 'M216,104H102.09L210,75.51a8,8,0,0,0,5.68-9.84l-8.16-30a15.93,15.93,0,0,0-19.42-11.13L35.81,64.74a15.75,15.75,0,0,0-9.7,7.4,15.51,15.51,0,0,0-1.55,12L32,111.56c0,.14,0,.29,0,.44v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V112A8,8,0,0,0,216,104ZM192.16,40l6,22.07-22.62,6L147.42,51.83Zm-66.69,17.6,28.12,16.24-36.94,9.75L88.53,67.37Zm-79.4,44.62-6-22.08,26.5-7L94.69,89.4ZM208,200H48V120H208v80Z',
-    moviesFill: 'M216,104H102.09L210,75.51a8,8,0,0,0,5.68-9.84l-8.16-30a15.93,15.93,0,0,0-19.42-11.13L35.81,64.74a15.75,15.75,0,0,0-9.7,7.4,15.51,15.51,0,0,0-1.55,12L32,111.56c0,.14,0,.29,0,.44v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V112A8,8,0,0,0,216,104ZM192.16,40l6,22.07-22.62,6L147.42,51.83Zm-66.69,17.6,28.12,16.24-36.94,9.75L88.53,67.37Zm-79.4,44.62-6-22.08,26.5-7L94.69,89.4Z',
-    tvLine: 'M216,64H147.31l34.35-34.34a8,8,0,1,0-11.32-11.32L128,60.69,85.66,18.34A8,8,0,0,0,74.34,29.66L108.69,64H40A16,16,0,0,0,24,80V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V80A16,16,0,0,0,216,64Zm0,136H40V80H216V200Z',
-    tvFill: 'M216,64H147.31l34.35-34.34a8,8,0,1,0-11.32-11.32L128,60.69,85.66,18.34A8,8,0,0,0,74.34,29.66L108.69,64H40A16,16,0,0,0,24,80V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V80A16,16,0,0,0,216,64Z',
-    animeLine: 'M197.58,129.06,146,110l-19-51.62a15.92,15.92,0,0,0-29.88,0L78,110,26.42,129.06a16,16,0,0,0,0,29.88L78,178l19,51.62a15.92,15.92,0,0,0,29.88,0L146,178l51.62-19a16,16,0,0,0,0-29.88ZM137.1,164.08a8,8,0,0,0-4.78,4.78L112,224.21,91.68,168.86a8,8,0,0,0-4.78-4.78L31.55,144,86.9,123.92a8,8,0,0,0,4.78-4.78L112,63.79l20.32,55.35a8,8,0,0,0,4.78,4.78L192.45,144ZM144,40a8,8,0,0,1,8-8h16V16a8,8,0,0,1,16,0V32h16a8,8,0,0,1,0,16H184V64a8,8,0,0,1-16,0V48H152A8,8,0,0,1,144,40ZM248,88a8,8,0,0,1-8,8h-8v8a8,8,0,0,1-16,0V96h-8a8,8,0,0,1,0-16h8V72a8,8,0,0,1,16,0v8h8A8,8,0,0,1,248,88Z',
-    animeFill: 'M197.58,129.06,146,110l-19-51.62a15.92,15.92,0,0,0-29.88,0L78,110,26.42,129.06a16,16,0,0,0,0,29.88L78,178l19,51.62a15.92,15.92,0,0,0,29.88,0L146,178l51.62-19a16,16,0,0,0,0-29.88ZM144,40a8,8,0,0,1,8-8h16V16a8,8,0,0,1,16,0V32h16a8,8,0,0,1,0,16H184V64a8,8,0,0,1-16,0V48H152A8,8,0,0,1,144,40ZM248,88a8,8,0,0,1-8,8h-8v8a8,8,0,0,1-16,0V96h-8a8,8,0,0,1,0-16h8V72a8,8,0,0,1,16,0v8h8A8,8,0,0,1,248,88Z',
-    libraryLine: 'M184,32H72A16,16,0,0,0,56,48V224a8,8,0,0,0,12.24,6.78L128,193.43l59.77,37.35A8,8,0,0,0,200,224V48A16,16,0,0,0,184,32Zm0,177.57-51.77-32.35a8,8,0,0,0-8.48,0L72,209.57V48H184Z',
-    libraryFill: 'M184,32H72A16,16,0,0,0,56,48V224a8,8,0,0,0,12.24,6.78L128,193.43l59.77,37.35A8,8,0,0,0,200,224V48A16,16,0,0,0,184,32Z',
-    historyLine: 'M136,80v43.47l36.12,21.67a8,8,0,0,1-8.24,13.72l-40-24A8,8,0,0,1,120,128V80a8,8,0,0,1,16,0Zm-8-48A95.44,95.44,0,0,0,60.08,60.15C52.81,67.51,46.35,74.59,40,82V64a8,8,0,0,0-16,0v40a8,8,0,0,0,8,8H72a8,8,0,0,0,0-16H49c7.15-8.42,14.27-16.35,22.39-24.57a80,80,0,1,1,1.66,114.75,8,8,0,1,0-11,11.64A96,96,0,1,0,128,32Z',
-    historyFill: 'M128,24A104,104,0,0,0,54.44,54.5C47.74,61.28,41.61,68,36,74.73V64a8,8,0,0,0-16,0v40a8,8,0,0,0,8,8H68a8,8,0,0,0,0-16H46.15c6.59-7.82,13.38-15.46,20.92-23.09A88,88,0,1,1,69.67,198.2,8,8,0,0,0,58.65,209.8,104,104,0,1,0,128,24Zm12,104a8,8,0,0,1-3.88,6.86l0,0-36,21.6a8,8,0,0,1-8.24-13.72L124,123.47V80a8,8,0,0,1,16,0Z',
-    bellLine: 'M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216ZM48,184c7.7-13.24,16-43.92,16-80a64,64,0,1,1,128,0c0,36.05,8.28,66.73,16,80Z',
-    tvModeLine: 'M208,40H48A24,24,0,0,0,24,64V176a24,24,0,0,0,24,24H208a24,24,0,0,0,24-24V64A24,24,0,0,0,208,40Zm8,136a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V64a8,8,0,0,1,8-8H208a8,8,0,0,1,8,8Zm-48,48a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,224Zm-11.56-97.32-44-28A8,8,0,0,0,100,105.43v56a8,8,0,0,0,12.44,6.65l44-28a8,8,0,0,0,0-13.4Z',
-    expandPanel: 'M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200ZM165.66,122.34a8,8,0,0,1,0,11.32l-24,24a8,8,0,0,1-11.32-11.32L148.69,128l-18.35-18.34a8,8,0,0,1,11.32-11.32Z',
-    collapsePanel: 'M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200ZM173.66,146.34a8,8,0,0,1-11.32,11.32l-24-24a8,8,0,0,1,0-11.32l24-24a8,8,0,0,1,11.32,11.32L155.31,128Z',
-    userLine: 'M230.92,212c-15.23-26.33-38.7-45.21-66.09-54.16a72,72,0,1,0-73.66,0C63.78,166.78,40.31,185.66,25.08,212a8,8,0,1,0,13.85,8c18.84-32.56,52.14-52,89.07-52s70.23,19.44,89.07,52a8,8,0,1,0,13.85-8ZM72,96a56,56,0,1,1,56,56A56.06,56.06,0,0,1,72,96Z'
+  const ATLANTIC_SVGS = {
+    homeLine: '<path d="M10.3 3.3a2.6 2.6 0 0 1 3.4 0l5.9 5.1c.57.5.9 1.21.9 1.97V18a3 3 0 0 1-3 3h-11a3 3 0 0 1-3-3v-7.63c0-.76.33-1.48.9-1.97l5.9-5.1Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
+    homeFill: '<path d="M10.3 3.3a2.6 2.6 0 0 1 3.4 0l5.9 5.1c.57.5.9 1.21.9 1.97V18a3 3 0 0 1-3 3h-11a3 3 0 0 1-3-3v-7.63c0-.76.33-1.48.9-1.97l5.9-5.1Z" fill="currentColor"/>',
+    searchLine: '<circle cx="11" cy="11" r="7.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16.4 16.4 4.1 4.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+    searchFill: '<circle cx="11" cy="11" r="7.2" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="m16.4 16.4 4.1 4.1" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
+    discoverLine: '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
+    discoverFill: '<circle cx="12" cy="12" r="9" fill="currentColor"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z" fill="#0b0d13"/>',
+    moviesLine: '<rect x="3" y="3" width="18" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7.5 3v18M16.5 3v18M3 12h18M3 7.5h4.5M3 16.5h4.5M16.5 7.5H21M16.5 16.5H21" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+    moviesFill: '<rect x="3" y="3" width="18" height="18" rx="3" fill="currentColor"/><path d="M7.5 3v18M16.5 3v18M3 12h18M3 7.5h4.5M3 16.5h4.5M16.5 7.5H21M16.5 16.5H21" fill="none" stroke="#0b0d13" stroke-width="1.6"/>',
+    tvLine: '<rect x="2.5" y="7" width="19" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16.5 2.5-4.5 4.5-4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    tvFill: '<rect x="2.5" y="7" width="19" height="14" rx="3" fill="currentColor"/><path d="m16.5 2.5-4.5 4.5-4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
+    animeLine: '<path d="M9.94 15.5a2 2 0 0 0-1.44-1.44l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M20 3v4M22 5h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+    animeFill: '<path d="M9.94 15.5a2 2 0 0 0-1.44-1.44l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0Z" fill="currentColor"/><path d="M20 3v4M22 5h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+    libraryLine: '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
+    libraryFill: '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" fill="currentColor"/>',
+    historyLine: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 3v5h5M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    historyFill: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 3v5h5M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+    tvMode: '<rect x="2.5" y="4" width="19" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 21h8M12 17v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M10.2 8.2v4.6l3.9-2.3Z" fill="currentColor"/>',
+    expandPanel: '<rect x="3" y="3" width="18" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 3v18m4-12 3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    collapsePanel: '<rect x="3" y="3" width="18" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 3v18m7-6-3-3 3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    userLine: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+    bellLine: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'
   };
 
   function sidebarDualIcon(lineKey, fillKey) {
     return `<span class="kaira-sb-icon" aria-hidden="true">` +
-      `<svg class="kaira-ico-line" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg"><path d="${SIDEBAR_ICONS[lineKey]}"></path></svg>` +
-      `<svg class="kaira-ico-fill" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg"><path d="${SIDEBAR_ICONS[fillKey]}"></path></svg>` +
+      `<svg class="kaira-ico-line" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">${ATLANTIC_SVGS[lineKey]}</svg>` +
+      `<svg class="kaira-ico-fill" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">${ATLANTIC_SVGS[fillKey]}</svg>` +
       `</span>`;
   }
 
   function sidebarSingleIcon(key) {
     return `<span class="kaira-sb-icon" aria-hidden="true">` +
-      `<svg viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg"><path d="${SIDEBAR_ICONS[key]}"></path></svg>` +
+      `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">${ATLANTIC_SVGS[key]}</svg>` +
       `</span>`;
   }
 
@@ -14132,14 +14274,10 @@
       toggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
       toggleBtn.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
       toggleBtn.setAttribute('data-tooltip', collapsed ? 'Expand' : 'Collapse');
-      const iconWrap = toggleBtn.querySelector('.kaira-sb-icon svg path');
-      if (iconWrap) iconWrap.setAttribute('d', collapsed ? SIDEBAR_ICONS.expandPanel : SIDEBAR_ICONS.collapsePanel);
+      const svgEl = toggleBtn.querySelector('.kaira-sb-icon svg');
+      if (svgEl) svgEl.innerHTML = collapsed ? ATLANTIC_SVGS.expandPanel : ATLANTIC_SVGS.collapsePanel;
       const label = toggleBtn.querySelector('.kaira-sb-label');
       if (label) label.textContent = collapsed ? 'Expand' : 'Collapse';
-    }
-    const popover = document.getElementById('flicx-notes-popover');
-    if (popover && popover.classList.contains('notes-open')) {
-      positionNotificationsPopover(popover);
     }
   }
 
@@ -14191,8 +14329,12 @@
 
   function syncDesktopSidebarActiveState(rawPath, rawHash) {
     const sb = document.getElementById('kaira-desktop-sidebar');
-    if (!sb) return;
+    const topBar = document.getElementById('kaira-atlantic-topbar');
     const cleanCurrent = normalizeRoutePath(rawPath || window.location.pathname || '/');
+    if (topBar) {
+      topBar.classList.toggle('kaira-hide-qs', cleanCurrent === '/search' || cleanCurrent.startsWith('/search/'));
+    }
+    if (!sb) return;
     const hashStr = typeof rawHash === 'string'
       ? rawHash
       : (String(rawPath || '').includes('#') ? '#' + String(rawPath).split('#')[1] : window.location.hash || '');
@@ -14256,24 +14398,40 @@
               <li><a class="kaira-sb-item" data-sb-route="anime" data-tooltip="Anime" href="${escapeAttr(withBasePath('/anime'))}">${sidebarDualIcon('animeLine', 'animeFill')}<span class="kaira-sb-label">Anime</span></a></li>
             </ul>
           </nav>
-          <hr class="kaira-sb-divider" aria-hidden="true"/>
-          <div class="kaira-sb-heading" aria-hidden="true">Library</div>
-          <nav aria-label="Library sidebar">
-            <ul class="kaira-sb-group">
-              <li><a class="kaira-sb-item" data-sb-route="library" data-tooltip="Library" href="${escapeAttr(withBasePath('/library'))}">${sidebarDualIcon('libraryLine', 'libraryFill')}<span class="kaira-sb-label">Library</span></a></li>
-              <li><a class="kaira-sb-item" data-sb-route="history" data-tooltip="History" href="${escapeAttr(withBasePath('/library#history'))}">${sidebarDualIcon('historyLine', 'historyFill')}<span class="kaira-sb-label">History</span></a></li>
-            </ul>
-          </nav>
-          <div class="kaira-sb-spacer" aria-hidden="true"></div>
+          <div class="kaira-sb-library-wrap">
+            <div class="kaira-sb-heading" aria-hidden="true">Library</div>
+            <nav aria-label="Library sidebar">
+              <ul class="kaira-sb-group">
+                <li><a class="kaira-sb-item" data-sb-route="library" data-tooltip="Library" href="${escapeAttr(withBasePath('/library'))}">${sidebarDualIcon('libraryLine', 'libraryFill')}<span class="kaira-sb-label">Library</span></a></li>
+                <li><a class="kaira-sb-item" data-sb-route="history" data-tooltip="History" href="${escapeAttr(withBasePath('/library#history'))}">${sidebarDualIcon('historyLine', 'historyFill')}<span class="kaira-sb-label">History</span></a></li>
+              </ul>
+            </nav>
+          </div>
         </div>
         <div class="kaira-sb-bottom">
-          <button type="button" class="kaira-sb-item notes-bell" data-sb-action="notifications" data-tooltip="Notifications" aria-label="Notifications" aria-haspopup="dialog" aria-expanded="false">${sidebarSingleIcon('bellLine')}<span class="kaira-sb-label">Notifications</span></button>
-          <button type="button" class="kaira-sb-item" data-sb-action="tv-mode" data-tooltip="TV Mode" aria-label="TV Mode" aria-pressed="false">${sidebarSingleIcon('tvModeLine')}<span class="kaira-sb-label">TV Mode</span></button>
+          <button type="button" class="kaira-sb-item" data-sb-action="tv-mode" data-tooltip="TV Mode" aria-label="TV Mode" aria-pressed="false">${sidebarSingleIcon('tvMode')}<span class="kaira-sb-label">TV Mode</span></button>
           <button type="button" class="kaira-sb-item" data-sb-action="toggle" data-tooltip="Expand" aria-label="Expand sidebar" aria-expanded="false">${sidebarSingleIcon('expandPanel')}<span class="kaira-sb-label">Expand</span></button>
-          <button type="button" class="kaira-sb-item kaira-sb-profile settings-btn" data-sb-action="settings" data-tooltip="Guest · Settings" aria-label="Guest Settings" aria-haspopup="dialog"><span class="kaira-sb-avatar" aria-hidden="true"><svg viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg"><path d="${SIDEBAR_ICONS.userLine}"></path></svg></span><span class="kaira-sb-profile-meta"><span class="kaira-sb-profile-name">Guest</span><span class="kaira-sb-profile-sub">Settings</span></span></button>
+          <button type="button" class="kaira-sb-item kaira-sb-profile settings-btn" data-sb-action="settings" data-tooltip="Guest" aria-label="Guest Settings" aria-haspopup="dialog"><span class="kaira-sb-avatar" aria-hidden="true"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">${ATLANTIC_SVGS.userLine}</svg></span><span class="kaira-sb-profile-name">Guest</span></button>
         </div>
       `;
       document.body.prepend(sb);
+    }
+
+    let topBar = document.getElementById('kaira-atlantic-topbar');
+    if (!topBar) {
+      topBar = document.createElement('div');
+      topBar.id = 'kaira-atlantic-topbar';
+      topBar.setAttribute('aria-label', 'Quick actions');
+      topBar.innerHTML = `
+        <form class="kaira-qs-form" role="search">
+          <svg class="kaira-qs-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${ATLANTIC_SVGS.searchLine}</svg>
+          <input class="kaira-qs-input" type="search" placeholder="Search movies, shows, people" aria-label="Search movies, shows, people" autocomplete="off" spellcheck="false" />
+        </form>
+        <button type="button" class="kaira-top-bell notes-bell" aria-label="Notifications" aria-haspopup="dialog" aria-expanded="false">
+          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${ATLANTIC_SVGS.bellLine}</svg>
+        </button>
+      `;
+      document.body.prepend(topBar);
     }
 
     applySidebarCollapsedState(readSidebarCollapsedPreference());
@@ -14288,8 +14446,7 @@
       if (toggleBtn) {
         e.preventDefault();
         e.stopPropagation();
-        const isCurrentlyExpanded = document.body.classList.contains('kaira-sidebar-expanded');
-        const nextCollapsed = isCurrentlyExpanded;
+        const nextCollapsed = document.body.classList.contains('kaira-sidebar-expanded');
         try { localStorage.setItem(SIDEBAR_COLLAPSE_KEY, nextCollapsed ? '1' : '0'); } catch {}
         applySidebarCollapsedState(nextCollapsed);
         return;
@@ -14301,6 +14458,32 @@
         e.stopPropagation();
         toggleDesktopTvMode();
         return;
+      }
+    });
+
+    topBar.querySelector('.kaira-qs-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = topBar.querySelector('.kaira-qs-input');
+      const q = (input?.value || '').trim();
+      if (q) {
+        navigateTo(withBasePath(`/search?q=${encodeURIComponent(q)}`));
+        input.blur();
+      } else {
+        navigateTo(withBasePath('/search'));
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+      if (document.body.classList.contains('kaira-watching') || window.innerWidth < 1024) return;
+      const clean = normalizeRoutePath(window.location.pathname);
+      if (clean === '/search' || clean.startsWith('/search/')) return;
+      const qsInput = document.querySelector('#kaira-atlantic-topbar .kaira-qs-input');
+      if (qsInput) {
+        e.preventDefault();
+        qsInput.focus();
       }
     });
 
