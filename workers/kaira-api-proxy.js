@@ -1,7 +1,13 @@
+import {
+  createFsPlusResolver,
+  isAllowedArchiveSubtitleUrl,
+} from '../desktop/server/fsPlusArchive.mjs';
+
 const UPSTREAM_ORIGIN = 'https://fli.cx';
 const STREAM_CDN_ORIGIN = 'https://s.fli.cx';
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+const fsPlusResolver = createFsPlusResolver();
 
 function buildCorsHeaders(extra = {}) {
   return {
@@ -22,6 +28,45 @@ export default {
     }
 
     const url = new URL(request.url);
+    if (url.pathname === '/api/archive/sources') {
+      try {
+        const result = await fsPlusResolver.resolve({
+          title: url.searchParams.get('title') || '',
+          year: url.searchParams.get('year') || null,
+          kind: url.searchParams.get('kind') || 'movie',
+          tmdbId: url.searchParams.get('tmdbId') || '',
+          season: url.searchParams.get('s') || null,
+          episode: url.searchParams.get('e') || null,
+          country: url.searchParams.get('country') || '',
+          genres: url.searchParams.get('genres') || '',
+          isAnime: url.searchParams.get('anime') === '1',
+        });
+        return new Response(JSON.stringify(result), {
+          status: 200,
+          headers: buildCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=600' }),
+        });
+      } catch (err) {
+        return new Response(JSON.stringify({ ok: false, error: err?.message || 'Archive lookup failed', sources: [], subtitles: [] }), {
+          status: 502,
+          headers: buildCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }),
+        });
+      }
+    }
+    if (url.pathname === '/api/archive/sub') {
+      const target = url.searchParams.get('url') || '';
+      if (!isAllowedArchiveSubtitleUrl(target)) {
+        return new Response(JSON.stringify({ error: 'Disallowed archive subtitle URL' }), {
+          status: 400,
+          headers: buildCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }),
+        });
+      }
+      const subRes = await fetch(target, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      return new Response(subRes.body, {
+        status: subRes.status,
+        headers: buildCorsHeaders({ 'Content-Type': subRes.headers.get('content-type') || 'text/plain; charset=utf-8' }),
+      });
+    }
+
     let targetUrl = null;
     let customReferer = `${UPSTREAM_ORIGIN}/`;
     if (url.pathname === '/api/introdb') {

@@ -169,6 +169,26 @@ function startDesktopStaticServer() {
   };
 
   return new Promise((resolve) => {
+    let fsPlusModPromise = null;
+    let cachedFsPlusResolver = null;
+    const getFsPlusResolver = async () => {
+      if (!fsPlusModPromise) {
+        const archiveCandidates = [
+          path.join(__dirname, '..', 'server', 'fsPlusArchive.mjs'),
+          path.join(__dirname.replace('app.asar', 'app.asar.unpacked'), '..', 'server', 'fsPlusArchive.mjs'),
+          path.join(process.cwd(), 'server', 'fsPlusArchive.mjs'),
+        ];
+        const archivePath = archiveCandidates.find((p) => fs.existsSync(p));
+        if (!archivePath) return null;
+        fsPlusModPromise = import(url.pathToFileURL(archivePath).href);
+      }
+      const mod = await fsPlusModPromise;
+      if (!cachedFsPlusResolver) {
+        cachedFsPlusResolver = mod.createFsPlusResolver();
+      }
+      return { mod, resolver: cachedFsPlusResolver };
+    };
+
     const proxyUpstream = async (targetUrl, referer, req, res, defaultCt) => {
       try {
         const upstreamRes = await fetch(targetUrl, {
@@ -198,6 +218,51 @@ function startDesktopStaticServer() {
     const srv = http.createServer(async (req, res) => {
       try {
         const rawReqUrl = req.url || '/';
+        if (rawReqUrl.startsWith('/api/archive/sources')) {
+          try {
+            const loaded = await getFsPlusResolver();
+            if (!loaded) {
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+              return res.end(JSON.stringify({ ok: false, sources: [], subtitles: [] }));
+            }
+            const parsed = new URL(rawReqUrl, 'http://127.0.0.1');
+            const result = await loaded.resolver.resolve({
+              title: parsed.searchParams.get('title') || '',
+              year: parsed.searchParams.get('year') || null,
+              kind: parsed.searchParams.get('kind') || 'movie',
+              tmdbId: parsed.searchParams.get('tmdbId') || '',
+              season: parsed.searchParams.get('s') || null,
+              episode: parsed.searchParams.get('e') || null,
+              country: parsed.searchParams.get('country') || '',
+              genres: parsed.searchParams.get('genres') || '',
+              isAnime: parsed.searchParams.get('anime') === '1',
+            });
+            res.writeHead(200, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Access-Control-Allow-Origin': '*',
+              'Cache-Control': 'public, max-age=600',
+            });
+            return res.end(JSON.stringify(result));
+          } catch (err) {
+            res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+            return res.end(JSON.stringify({ ok: false, error: err?.message || 'Archive lookup failed', sources: [], subtitles: [] }));
+          }
+        }
+        if (rawReqUrl.startsWith('/api/archive/sub')) {
+          try {
+            const loaded = await getFsPlusResolver();
+            const parsed = new URL(rawReqUrl, 'http://127.0.0.1');
+            const target = parsed.searchParams.get('url') || '';
+            if (!loaded || !loaded.mod.isAllowedArchiveSubtitleUrl(target)) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+              return res.end(JSON.stringify({ error: 'Disallowed archive subtitle URL' }));
+            }
+            return await proxyUpstream(target, 'https://fs.plus.net.bd/', req, res, 'text/plain; charset=utf-8');
+          } catch (err) {
+            res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+            return res.end(err?.message || 'Archive subtitle error');
+          }
+        }
         if (rawReqUrl.startsWith('/api/introdb')) {
           const qs = rawReqUrl.includes('?') ? rawReqUrl.slice(rawReqUrl.indexOf('?')) : '';
           return await proxyUpstream(`https://api.introdb.app/segments${qs}`, 'https://introdb.app/', req, res, 'application/json');

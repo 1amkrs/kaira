@@ -13,10 +13,16 @@ import {
   prepareServedHtml,
 } from './src/utils/kairaMiddlewareUtils';
 
+import {
+  createFsPlusResolver,
+  isAllowedArchiveSubtitleUrl,
+} from './desktop/server/fsPlusArchive.mjs';
+
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
 const titleMetaCache = new Map<string, any>();
+const fsPlusResolver = createFsPlusResolver();
 
 function createKairaMiddleware(rootDir: string) {
   const publicPath = path.resolve(rootDir, 'public');
@@ -289,6 +295,52 @@ function createKairaMiddleware(rootDir: string) {
         res.statusCode = 500;
         res.setHeader('Content-Type', 'application/json');
         return res.end(JSON.stringify({ error: e?.message || 'Title lookup failed' }));
+      }
+    }
+
+    // 1b-1. PlusNet direct MP4/SRT archive resolver (fs.plus.net.bd)
+    if (reqUrl.startsWith('/api/archive/sources')) {
+      try {
+        const parsed = new URL(reqUrl, 'http://localhost');
+        const result = await fsPlusResolver.resolve({
+          title: parsed.searchParams.get('title') || '',
+          year: parsed.searchParams.get('year') || null,
+          kind: parsed.searchParams.get('kind') || 'movie',
+          tmdbId: parsed.searchParams.get('tmdbId') || '',
+          season: parsed.searchParams.get('s') || null,
+          episode: parsed.searchParams.get('e') || null,
+          country: parsed.searchParams.get('country') || '',
+          genres: parsed.searchParams.get('genres') || '',
+          isAnime: parsed.searchParams.get('anime') === '1',
+        });
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        return res.end(JSON.stringify(result));
+      } catch (e: any) {
+        res.statusCode = 502;
+        res.setHeader('Content-Type', 'application/json');
+        return res.end(JSON.stringify({ ok: false, error: e?.message || 'Archive lookup failed', sources: [], subtitles: [] }));
+      }
+    }
+    if (reqUrl.startsWith('/api/archive/sub')) {
+      try {
+        const parsed = new URL(reqUrl, 'http://localhost');
+        const target = parsed.searchParams.get('url') || '';
+        if (!isAllowedArchiveSubtitleUrl(target)) {
+          res.statusCode = 400;
+          res.setHeader('Content-Type', 'application/json');
+          return res.end(JSON.stringify({ error: 'Disallowed archive subtitle URL' }));
+        }
+        const subRes = await fetch(target, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+        const buf = Buffer.from(await subRes.arrayBuffer());
+        res.statusCode = subRes.status;
+        res.setHeader('Content-Type', subRes.headers.get('content-type') || 'text/plain; charset=utf-8');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        return res.end(buf);
+      } catch (e: any) {
+        res.statusCode = 502;
+        return res.end(e?.message || 'Archive subtitle error');
       }
     }
 

@@ -795,8 +795,8 @@
     const pushServer = (srv) => {
       if (!srv || !srv.name || !srv.src) return;
       const normalized = { ...srv, name: srv.name === 'Flicx' ? 'Kaira' : srv.name };
-      const key = srv.isSelfDebrid
-        ? `sd:${srv.src}`
+      const key = (srv.isSelfDebrid || srv.isArchive)
+        ? `${srv.isArchive ? 'arc' : 'sd'}:${srv.src}`
         : `${normalized.name.toLowerCase()}:${normalized.quality || ''}:${normalized.kind || 'hls'}`;
       if (seenNames.has(key)) return;
       seenNames.add(key);
@@ -1115,7 +1115,57 @@
     }
   }
 
-  async function resolveStreamSources(imdbId, isShow, seasonNum, episodeNum, onBackgroundRefine, preferredLang = 'en') {
+  async function fetchFsPlusArchiveSources(archiveMeta, isShow, seasonNum, episodeNum) {
+    if (!archiveMeta || (!archiveMeta.title && !archiveMeta.tmdbId)) {
+      return { sources: [], subtitles: [] };
+    }
+    const params = new URLSearchParams({
+      title: String(archiveMeta.title || ''),
+      kind: archiveMeta.isAnime ? 'anime' : (isShow ? 'show' : 'movie'),
+    });
+    if (archiveMeta.year) params.set('year', String(archiveMeta.year));
+    if (archiveMeta.tmdbId) params.set('tmdbId', String(archiveMeta.tmdbId));
+    if (archiveMeta.country) params.set('country', String(archiveMeta.country));
+    if (Array.isArray(archiveMeta.genres) && archiveMeta.genres.length > 0) {
+      params.set('genres', archiveMeta.genres.join(','));
+    }
+    if (archiveMeta.isAnime) params.set('anime', '1');
+    if (isShow && seasonNum && episodeNum) {
+      params.set('s', String(Math.max(1, Number(seasonNum) || 1)));
+      params.set('e', String(Math.max(1, Number(episodeNum) || 1)));
+    }
+    try {
+      const apiResult = await fetchApiJsonWithMeta(`/api/archive/sources?${params.toString()}`);
+      if (!apiResult || !apiResult.data || apiResult.ct.includes('text/html')) {
+        return { sources: [], subtitles: [] };
+      }
+      const rawSources = Array.isArray(apiResult.data.sources) ? apiResult.data.sources : [];
+      const rawSubs = Array.isArray(apiResult.data.subtitles) ? apiResult.data.subtitles : [];
+      const sources = rawSources
+        .filter(s => s && typeof s.src === 'string' && /^https:\/\/fs\.plus\.net\.bd\//i.test(s.src))
+        .map(s => ({
+          ...s,
+          kind: 'mp4',
+          group: 'dedicated',
+          steady: true,
+          verifiedLive: true,
+          noCors: true,
+          isArchive: true,
+        }));
+      const subtitles = rawSubs
+        .filter(t => t && t.src && t.language)
+        .map(t => ({
+          ...t,
+          src: resolveSubtitleTrackUrl(t.src, apiResult),
+        }))
+        .filter(t => Boolean(t.src));
+      return { sources, subtitles };
+    } catch {
+      return { sources: [], subtitles: [] };
+    }
+  }
+
+  async function resolveStreamSources(imdbId, isShow, seasonNum, episodeNum, onBackgroundRefine, preferredLang = 'en', archiveMeta = null) {
     const priorityMode = getStreamPriorityMode();
     const embedFallbacks = buildEmbedFallbackServers(imdbId, isShow, seasonNum, episodeNum);
 
@@ -1131,15 +1181,19 @@
       return buildNormalizedServerList([], imdbId, isShow, seasonNum, episodeNum);
     }
 
-    // 1. Auto-query Self-Debrid (:8081 / VPS) + Torrentio and any installed Stremio/Debrid addons in parallel
-    const [selfDebridStreams, addonStreams] = await Promise.all([
+    // 1. Auto-query PlusNet direct MP4 archive, Self-Debrid (:8081 / VPS) + Torrentio, and Stremio/Debrid addons in parallel
+    const [archiveRes, selfDebridStreams, addonStreams] = await Promise.all([
+      fetchFsPlusArchiveSources(archiveMeta, isShow, seasonNum, episodeNum).catch(() => ({ sources: [], subtitles: [] })),
       fetchTorrentioSelfDebridStreams(imdbId, isShow, seasonNum, episodeNum, preferredLang).catch(() => []),
       fetchStremioAddonStreams(imdbId, isShow, seasonNum, episodeNum).catch(() => []),
     ]);
+    if (archiveMeta && Array.isArray(archiveRes.subtitles) && archiveRes.subtitles.length > 0) {
+      archiveMeta._archiveSubtitles = archiveRes.subtitles;
+    }
     const addonDirect = addonStreams.filter(s => s.kind !== 'embed');
     const addonEmbeds = addonStreams.filter(s => s.kind === 'embed');
 
-    let candidateHls = [...selfDebridStreams, ...addonDirect];
+    let candidateHls = [...(archiveRes.sources || []), ...selfDebridStreams, ...addonDirect];
     let apiSucceeded = false;
 
     // 2. Try local Vite /api/sources proxy or custom/configured CORS API proxy
@@ -2484,10 +2538,22 @@
         const preferredLang = isNonEnglishOrigin ? 'auto' : 'en';
 
         let activePlayerHandle = null;
+        const archiveMeta = {
+          title: titleInfo.title || '',
+          year: titleInfo.year || '',
+          tmdbId: titleInfo.tmdbId || '',
+          country: titleInfo.country || '',
+          genres: Array.isArray(titleInfo.genres) ? titleInfo.genres : [],
+          isAnime: isAnimeRoute,
+          _archiveSubtitles: [],
+        };
         const serverList = await resolveStreamSources(imdbId, isShow, season, episode, (refinedList) => {
           if (sessionId !== activeWatchSessionId || !activePlayerHandle) return;
           activePlayerHandle.updateServers(refinedList);
-        }, preferredLang);
+        }, preferredLang, archiveMeta);
+        if (archiveMeta._archiveSubtitles.length > 0) {
+          titleInfo._archiveSubtitles = archiveMeta._archiveSubtitles;
+        }
         if (sessionId !== activeWatchSessionId) return;
 
         if (serverList.length === 0) {
@@ -3601,9 +3667,12 @@
         };
       }
 
-      // Fetch real subtitle tracks for this IMDb ID (local API + OpenSubtitles v3 + REST + Title fallback)
+      // Fetch real subtitle tracks for this IMDb ID (Archive SRT + local API + OpenSubtitles v3 + REST + Title fallback)
       (async function loadSubtitles() {
         try {
+          if (Array.isArray(titleInfo._archiveSubtitles) && titleInfo._archiveSubtitles.length > 0) {
+            mergeExternalSubtitleTracks(titleInfo._archiveSubtitles);
+          }
           const tracks = await resolveSubtitlesForImdb(imdbId, isShow, seasonNum, episodeNum, cleanTitle);
           subtitlesResolved = true;
           if (isDestroyed) return;
@@ -4113,7 +4182,7 @@
         }
 
         if (source.kind === 'mp4') {
-          attachNativeHls(false);
+          attachNativeHls(Boolean(source.noCors));
           return;
         }
 

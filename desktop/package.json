@@ -12,7 +12,7 @@
     "dev": "electron .",
     "dev:all": "concurrently -k \"cross-env NODE_ENV=development npm --prefix .. run dev\" \"wait-on tcp:3000 && cross-env NODE_ENV=development electron .\"",
     "self-debrid": "node server/self-debrid.mjs",
-    "test": "node --test server/selfDebrid.test.mjs electron/adBlocker.test.mjs",
+    "test": "node --test server/selfDebrid.test.mjs server/fsPlusArchive.test.mjs electron/adBlocker.test.mjs",
     "predist:win": "node scripts/ensure-runtime.mjs",
     "dist:win": "electron-builder --win nsis portable --publish never"
   },
