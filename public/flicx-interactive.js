@@ -8109,28 +8109,55 @@
 
   function positionNotificationsPopover(popover) {
     if (!popover) return;
-    const bell = document.querySelector('.notes-bell');
+    const sb = document.getElementById('kaira-desktop-sidebar');
+    const sbBell = sb ? sb.querySelector('.notes-bell') : null;
+    const sbVisible = Boolean(
+      sb &&
+      sbBell &&
+      window.innerWidth >= 1024 &&
+      document.body &&
+      document.body.classList.contains('kaira-sidebar-enabled') &&
+      !document.body.classList.contains('kaira-watching') &&
+      window.getComputedStyle(sb).display !== 'none'
+    );
+    const bell = sbVisible ? sbBell : document.querySelector('.site-header .notes-bell, .notes-bell');
     const vw = window.innerWidth;
+    const vh = window.innerHeight;
     const margin = 12;
     const panelWidth = Math.min(360, vw - margin * 2);
-    const topPos = bell ? Math.round(bell.getBoundingClientRect().bottom + 12) : 72;
 
     popover.style.position = 'fixed';
-    popover.style.top = topPos + 'px';
     popover.style.zIndex = '9999';
     popover.style.maxWidth = `calc(100vw - ${margin * 2}px)`;
+    popover.style.width = vw <= 540 ? 'auto' : panelWidth + 'px';
+
+    if (sbVisible) {
+      const sbRect = sb.getBoundingClientRect();
+      const bellRect = sbBell.getBoundingClientRect();
+      const desiredLeft = Math.round(sbRect.right + 12);
+      const maxLeft = Math.max(margin, vw - panelWidth - margin);
+      const actualHeight = Math.max(120, Math.round(popover.offsetHeight || 160));
+      const bottomEdge = Math.min(vh - margin, Math.max(actualHeight + margin, Math.round(bellRect.bottom)));
+      popover.style.left = Math.min(desiredLeft, maxLeft) + 'px';
+      popover.style.right = 'auto';
+      popover.style.top = Math.max(margin, bottomEdge - actualHeight) + 'px';
+      popover.style.transformOrigin = 'bottom left';
+      return;
+    }
+
+    const topPos = bell ? Math.round(bell.getBoundingClientRect().bottom + 12) : 72;
+    popover.style.top = topPos + 'px';
+    popover.style.transformOrigin = 'top right';
 
     if (vw <= 540) {
       popover.style.left = margin + 'px';
       popover.style.right = margin + 'px';
-      popover.style.width = 'auto';
     } else {
       const bellRect = bell ? bell.getBoundingClientRect() : null;
       const desiredRight = bellRect ? Math.max(margin, vw - bellRect.right) : margin;
       const maxRight = Math.max(margin, vw - panelWidth - margin);
       popover.style.left = 'auto';
       popover.style.right = Math.min(desiredRight, maxRight) + 'px';
-      popover.style.width = panelWidth + 'px';
     }
   }
 
@@ -8215,9 +8242,9 @@
       notifCloseTimer = null;
     }
 
-    positionNotificationsPopover(popover);
     popover.style.display = 'block';
     popover.setAttribute('aria-hidden', 'false');
+    positionNotificationsPopover(popover);
     void popover.offsetHeight;
     popover.classList.add('notes-open');
 
@@ -12451,6 +12478,403 @@
         content-visibility: auto;
         contain-intrinsic-size: auto 320px;
       }
+
+      /* --- Desktop Collapsible Glass Sidebar (matches Kaira design system, >= 1024px) --- */
+      #kaira-desktop-sidebar {
+        display: none;
+      }
+      @media (min-width: 1024px) {
+        body.kaira-sidebar-enabled {
+          --kaira-sidebar-w: 72px;
+        }
+        body.kaira-sidebar-enabled.kaira-sidebar-expanded {
+          --kaira-sidebar-w: 236px;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .site-header {
+          display: none !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) #kaira-desktop-sidebar {
+          display: flex !important;
+          flex-direction: column !important;
+          position: fixed !important;
+          top: 0 !important;
+          left: 0 !important;
+          bottom: 0 !important;
+          width: var(--kaira-sidebar-w) !important;
+          z-index: 60 !important;
+          box-sizing: border-box !important;
+          padding: 16px 12px 14px !important;
+          background: linear-gradient(180deg, rgba(13, 15, 21, 0.58) 0%, rgba(10, 12, 18, 0.50) 55%, rgba(9, 11, 16, 0.72) 100%) !important;
+          -webkit-backdrop-filter: blur(calc(28px * var(--blur-scale, 1))) saturate(1.85) !important;
+          backdrop-filter: blur(calc(28px * var(--blur-scale, 1))) saturate(1.85) !important;
+          border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
+          box-shadow:
+            inset -1px 0 0 rgba(255, 255, 255, 0.03),
+            12px 0 38px -22px rgba(0, 0, 0, 0.72) !important;
+          transition: width 0.28s cubic-bezier(0.16, 1, 0.3, 1), background 0.28s ease !important;
+          overflow: visible !important;
+          user-select: none !important;
+          -webkit-user-select: none !important;
+        }
+        body.kaira-sidebar-enabled.kaira-sidebar-expanded:not(.kaira-watching) #kaira-desktop-sidebar {
+          padding: 16px 14px 14px !important;
+          background: linear-gradient(180deg, rgba(16, 19, 27, 0.76) 0%, rgba(12, 14, 20, 0.72) 58%, rgba(10, 12, 17, 0.84) 100%) !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) #kaira-desktop-sidebar::before {
+          content: "" !important;
+          position: absolute !important;
+          inset: 0 !important;
+          pointer-events: none !important;
+          background: linear-gradient(155deg, rgba(255, 255, 255, 0.075) 0%, rgba(255, 255, 255, 0.015) 32%, transparent 60%) !important;
+          z-index: 0 !important;
+        }
+        body.kaira-sidebar-enabled.kaira-watching #kaira-desktop-sidebar {
+          display: none !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) > main,
+        body.kaira-sidebar-enabled:not(.kaira-watching) .app-root > main,
+        body.kaira-sidebar-enabled:not(.kaira-watching) > footer,
+        body.kaira-sidebar-enabled:not(.kaira-watching) .app-root > footer {
+          margin-left: var(--kaira-sidebar-w) !important;
+          width: calc(100% - var(--kaira-sidebar-w)) !important;
+          max-width: none !important;
+          transition: margin-left 0.28s cubic-bezier(0.16, 1, 0.3, 1), width 0.28s cubic-bezier(0.16, 1, 0.3, 1) !important;
+        }
+        /* Tighten excessive top header offset on browse/detail pages when floating top bar is hidden */
+        body.kaira-sidebar-enabled:not(.kaira-watching) .over-backdrop {
+          padding-top: 2.25rem !important;
+        }
+        body.kaira-sidebar-enabled:not(.kaira-watching) .search-top {
+          padding-top: 3rem !important;
+        }
+
+        #kaira-desktop-sidebar > * {
+          position: relative !important;
+          z-index: 1 !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-brand {
+          display: flex !important;
+          align-items: center !important;
+          gap: 11px !important;
+          height: 44px !important;
+          padding: 0 5px !important;
+          margin-bottom: 22px !important;
+          border-radius: calc(0.875rem * var(--corner-scale, 1)) !important;
+          text-decoration: none !important;
+          color: #ffffff !important;
+          justify-content: center !important;
+          transition: background-color 0.18s ease !important;
+          flex-shrink: 0 !important;
+        }
+        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-brand {
+          justify-content: flex-start !important;
+          padding: 0 9px !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-brand:hover {
+          background: rgba(255, 255, 255, 0.05) !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-brand-mark {
+          width: 34px !important;
+          height: 34px !important;
+          flex: 0 0 34px !important;
+          display: block !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-wordmark {
+          font-family: var(--font-inter), var(--font-sans) !important;
+          font-size: 17px !important;
+          font-weight: 700 !important;
+          letter-spacing: -0.025em !important;
+          line-height: 1 !important;
+          color: #ffffff !important;
+          white-space: nowrap !important;
+          overflow: hidden !important;
+          display: none !important;
+        }
+        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-wordmark {
+          display: inline-block !important;
+        }
+
+        #kaira-desktop-sidebar .kaira-sb-scroll {
+          display: flex !important;
+          flex-direction: column !important;
+          flex: 1 1 auto !important;
+          min-height: 0 !important;
+          gap: 3px !important;
+          overflow: visible !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-group {
+          display: flex !important;
+          flex-direction: column !important;
+          gap: 3px !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          list-style: none !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-divider {
+          height: 1px !important;
+          margin: 14px 10px 10px !important;
+          background: rgba(255, 255, 255, 0.09) !important;
+          border: none !important;
+          flex-shrink: 0 !important;
+        }
+        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-divider {
+          display: none !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-heading {
+          display: none !important;
+          padding: 16px 14px 6px !important;
+          font-family: var(--font-inter), var(--font-sans) !important;
+          font-size: 10.5px !important;
+          font-weight: 700 !important;
+          line-height: 1.2 !important;
+          letter-spacing: 0.085em !important;
+          text-transform: uppercase !important;
+          color: rgba(255, 255, 255, 0.42) !important;
+          white-space: nowrap !important;
+        }
+        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-heading {
+          display: block !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-spacer {
+          flex: 1 1 auto !important;
+          min-height: 12px !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-bottom {
+          display: flex !important;
+          flex-direction: column !important;
+          gap: 3px !important;
+          flex-shrink: 0 !important;
+          padding-top: 8px !important;
+        }
+
+        #kaira-desktop-sidebar .kaira-sb-item {
+          position: relative !important;
+          display: flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          gap: 14px !important;
+          width: 48px !important;
+          height: 44px !important;
+          margin: 0 auto !important;
+          padding: 0 !important;
+          border: none !important;
+          border-radius: calc(0.875rem * var(--corner-scale, 1)) !important;
+          background: transparent !important;
+          color: rgba(255, 255, 255, 0.62) !important;
+          font-family: var(--font-inter), var(--font-sans) !important;
+          font-size: 14px !important;
+          font-weight: 500 !important;
+          line-height: 1.25 !important;
+          letter-spacing: -0.012em !important;
+          text-decoration: none !important;
+          cursor: pointer !important;
+          box-sizing: border-box !important;
+          transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), width 0.28s cubic-bezier(0.16, 1, 0.3, 1) !important;
+          outline: none !important;
+          appearance: none !important;
+          -webkit-appearance: none !important;
+        }
+        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-item {
+          width: 100% !important;
+          justify-content: flex-start !important;
+          padding: 0 13px !important;
+          margin: 0 !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-item:hover {
+          color: #ffffff !important;
+          background: rgba(255, 255, 255, 0.08) !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-item:active {
+          transform: scale(0.97) !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-item:focus-visible {
+          box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent, #ffa750) 80%, #fff) !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-item[aria-current="page"],
+        #kaira-desktop-sidebar .kaira-sb-item.kaira-sb-active {
+          color: #ffffff !important;
+          font-weight: 600 !important;
+          background: rgba(255, 255, 255, 0.11) !important;
+          box-shadow:
+            inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+            inset 0 1px 0 rgba(255, 255, 255, 0.13) !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-item[aria-current="page"]::before {
+          content: "" !important;
+          position: absolute !important;
+          left: -12px !important;
+          top: 50% !important;
+          transform: translateY(-50%) !important;
+          width: 3px !important;
+          height: 20px !important;
+          border-radius: 0 999px 999px 0 !important;
+          background: var(--accent, #ffa750) !important;
+          box-shadow: 0 0 10px color-mix(in oklab, var(--accent, #ffa750) 55%, transparent) !important;
+          pointer-events: none !important;
+        }
+        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-item[aria-current="page"]::before {
+          left: -14px !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-item[data-sb-active="true"] {
+          color: var(--accent, #ffa750) !important;
+          background: color-mix(in oklab, var(--accent, #ffa750) 14%, transparent) !important;
+          box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent, #ffa750) 32%, transparent) !important;
+        }
+
+        #kaira-desktop-sidebar .kaira-sb-icon {
+          width: 22px !important;
+          height: 22px !important;
+          flex: 0 0 22px !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          color: inherit !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-icon svg {
+          width: 21px !important;
+          height: 21px !important;
+          display: block !important;
+          fill: currentColor !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-icon .kaira-ico-fill {
+          display: none !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-icon .kaira-ico-line {
+          display: block !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-item[aria-current="page"] .kaira-sb-icon .kaira-ico-fill,
+        #kaira-desktop-sidebar .kaira-sb-item.kaira-sb-active .kaira-sb-icon .kaira-ico-fill {
+          display: block !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-item[aria-current="page"] .kaira-sb-icon .kaira-ico-line,
+        #kaira-desktop-sidebar .kaira-sb-item.kaira-sb-active .kaira-sb-icon .kaira-ico-line {
+          display: none !important;
+        }
+
+        #kaira-desktop-sidebar .kaira-sb-label {
+          display: none !important;
+          font-family: var(--font-inter), var(--font-sans) !important;
+          font-size: 14px !important;
+          font-weight: inherit !important;
+          line-height: 1.25 !important;
+          letter-spacing: -0.012em !important;
+          color: inherit !important;
+          white-space: nowrap !important;
+          overflow: hidden !important;
+          text-overflow: ellipsis !important;
+        }
+        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-label {
+          display: inline-block !important;
+        }
+
+        /* Guest / Settings profile button */
+        #kaira-desktop-sidebar .kaira-sb-profile {
+          margin-top: 6px !important;
+          height: 48px !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-avatar {
+          width: 34px !important;
+          height: 34px !important;
+          flex: 0 0 34px !important;
+          border-radius: 9999px !important;
+          background: rgba(255, 255, 255, 0.09) !important;
+          border: 1px solid rgba(255, 255, 255, 0.14) !important;
+          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          color: rgba(255, 255, 255, 0.86) !important;
+          transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-profile:hover .kaira-sb-avatar {
+          background: rgba(255, 255, 255, 0.14) !important;
+          border-color: color-mix(in oklab, var(--accent, #ffa750) 58%, rgba(255, 255, 255, 0.25)) !important;
+          color: #ffffff !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-avatar svg {
+          width: 18px !important;
+          height: 18px !important;
+          fill: currentColor !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-profile-meta {
+          display: none !important;
+          flex-direction: column !important;
+          align-items: flex-start !important;
+          min-width: 0 !important;
+          gap: 1px !important;
+        }
+        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-profile-meta {
+          display: flex !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-profile-name {
+          font-family: var(--font-inter), var(--font-sans) !important;
+          font-size: 13.5px !important;
+          font-weight: 600 !important;
+          line-height: 1.2 !important;
+          color: #ffffff !important;
+          white-space: nowrap !important;
+        }
+        #kaira-desktop-sidebar .kaira-sb-profile-sub {
+          font-family: var(--font-inter), var(--font-sans) !important;
+          font-size: 11px !important;
+          font-weight: 500 !important;
+          line-height: 1.2 !important;
+          color: rgba(255, 255, 255, 0.48) !important;
+          white-space: nowrap !important;
+        }
+
+        /* Floating tooltip label when rail is collapsed */
+        body:not(.kaira-sidebar-expanded) #kaira-desktop-sidebar .kaira-sb-item::after {
+          content: attr(data-tooltip) !important;
+          position: absolute !important;
+          left: calc(100% + 14px) !important;
+          top: 50% !important;
+          transform: translateY(-50%) translateX(-4px) !important;
+          padding: 6px 11px !important;
+          border-radius: calc(0.625rem * var(--corner-scale, 1)) !important;
+          background: rgba(16, 19, 27, 0.92) !important;
+          -webkit-backdrop-filter: blur(18px) saturate(1.6) !important;
+          backdrop-filter: blur(18px) saturate(1.6) !important;
+          border: 1px solid rgba(255, 255, 255, 0.14) !important;
+          box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.72) !important;
+          color: #ffffff !important;
+          font-family: var(--font-inter), var(--font-sans) !important;
+          font-size: 12.5px !important;
+          font-weight: 600 !important;
+          line-height: 1.2 !important;
+          white-space: nowrap !important;
+          pointer-events: none !important;
+          opacity: 0 !important;
+          transition: opacity 0.15s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1) !important;
+          z-index: 80 !important;
+        }
+        body:not(.kaira-sidebar-expanded) #kaira-desktop-sidebar .kaira-sb-item:hover::after,
+        body:not(.kaira-sidebar-expanded) #kaira-desktop-sidebar .kaira-sb-item:focus-visible::after {
+          opacity: 1 !important;
+          transform: translateY(-50%) translateX(0) !important;
+        }
+        body.kaira-sidebar-expanded #kaira-desktop-sidebar .kaira-sb-item::after {
+          display: none !important;
+        }
+      }
+      html[data-motion="reduce"] #kaira-desktop-sidebar,
+      html[data-motion="reduce"] #kaira-desktop-sidebar .kaira-sb-item,
+      html[data-motion="reduce"] body.kaira-sidebar-enabled > main,
+      html[data-motion="reduce"] body.kaira-sidebar-enabled .app-root > main,
+      html[data-motion="reduce"] body.kaira-sidebar-enabled > footer,
+      html[data-motion="reduce"] body.kaira-sidebar-enabled .app-root > footer {
+        transition-duration: 0.01ms !important;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #kaira-desktop-sidebar,
+        #kaira-desktop-sidebar .kaira-sb-item,
+        body.kaira-sidebar-enabled > main,
+        body.kaira-sidebar-enabled .app-root > main,
+        body.kaira-sidebar-enabled > footer,
+        body.kaira-sidebar-enabled .app-root > footer {
+          transition-duration: 0.01ms !important;
+        }
+      }
     `;
     document.head.appendChild(style);
   }
@@ -13653,8 +14077,12 @@
     // 4. Update Navigation active tabs
     updateActiveNavTabs(targetPath);
 
-    // 5. Scroll to top
-    window.scrollTo(0, 0);
+    // 5. Scroll to top (or Library Continue Watching / History anchor)
+    if (normalizeRoutePath(targetPath) === '/library' && String(targetPath || '').includes('#history')) {
+      scrollToLibraryHistory();
+    } else {
+      window.scrollTo(0, 0);
+    }
 
     // 6. Reinitialize page features
     reinitPageFeatures();
@@ -13675,8 +14103,252 @@
     return p;
   }
 
+  // --- 12b. Desktop Collapsible Sidebar (Kaira Glass Rail, skips Discord & Apps) ---
+  const SIDEBAR_COLLAPSE_KEY = 'kaira:desktop:sidebar-collapsed';
+  let desktopTvModeActive = false;
+  let desktopSidebarBound = false;
+
+  const SIDEBAR_ICONS = {
+    homeLine: 'M219.31,108.68l-80-80a16,16,0,0,0-22.62,0l-80,80A15.87,15.87,0,0,0,32,120v96a8,8,0,0,0,8,8h64a8,8,0,0,0,8-8V160h32v56a8,8,0,0,0,8,8h64a8,8,0,0,0,8-8V120A15.87,15.87,0,0,0,219.31,108.68ZM208,208H160V152a8,8,0,0,0-8-8H104a8,8,0,0,0-8,8v56H48V120l80-80,80,80Z',
+    homeFill: 'M224,120v96a8,8,0,0,1-8,8H160a8,8,0,0,1-8-8V164a4,4,0,0,0-4-4H108a4,4,0,0,0-4,4v52a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V120a16,16,0,0,1,4.69-11.31l80-80a16,16,0,0,1,22.62,0l80,80A16,16,0,0,1,224,120Z',
+    searchLine: 'M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z',
+    searchFill: 'M232.49,215.51,185,168a92.12,92.12,0,1,0-17,17l47.53,47.54a12,12,0,0,0,17-17ZM44,112a68,68,0,1,1,68,68A68.07,68.07,0,0,1,44,112Z',
+    discoverLine: 'M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216ZM172.42,72.84l-64,32a8.05,8.05,0,0,0-3.58,3.58l-32,64A8,8,0,0,0,80,184a8.1,8.1,0,0,0,3.58-.84l64-32a8.05,8.05,0,0,0,3.58-3.58l32-64a8,8,0,0,0-10.74-10.74ZM138,138,97.89,158.11,118,118l40.15-20.07Z',
+    discoverFill: 'M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm51.58,57.79-32,64a8,8,0,0,1-3.58,3.58l-64,32a8,8,0,0,1-10.74-10.74l32-64a8,8,0,0,1,3.58-3.58l64-32a8,8,0,0,1,10.74,10.74ZM128,116a12,12,0,1,0,12,12A12,12,0,0,0,128,116Z',
+    moviesLine: 'M216,104H102.09L210,75.51a8,8,0,0,0,5.68-9.84l-8.16-30a15.93,15.93,0,0,0-19.42-11.13L35.81,64.74a15.75,15.75,0,0,0-9.7,7.4,15.51,15.51,0,0,0-1.55,12L32,111.56c0,.14,0,.29,0,.44v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V112A8,8,0,0,0,216,104ZM192.16,40l6,22.07-22.62,6L147.42,51.83Zm-66.69,17.6,28.12,16.24-36.94,9.75L88.53,67.37Zm-79.4,44.62-6-22.08,26.5-7L94.69,89.4ZM208,200H48V120H208v80Z',
+    moviesFill: 'M216,104H102.09L210,75.51a8,8,0,0,0,5.68-9.84l-8.16-30a15.93,15.93,0,0,0-19.42-11.13L35.81,64.74a15.75,15.75,0,0,0-9.7,7.4,15.51,15.51,0,0,0-1.55,12L32,111.56c0,.14,0,.29,0,.44v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V112A8,8,0,0,0,216,104ZM192.16,40l6,22.07-22.62,6L147.42,51.83Zm-66.69,17.6,28.12,16.24-36.94,9.75L88.53,67.37Zm-79.4,44.62-6-22.08,26.5-7L94.69,89.4Z',
+    tvLine: 'M216,64H147.31l34.35-34.34a8,8,0,1,0-11.32-11.32L128,60.69,85.66,18.34A8,8,0,0,0,74.34,29.66L108.69,64H40A16,16,0,0,0,24,80V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V80A16,16,0,0,0,216,64Zm0,136H40V80H216V200Z',
+    tvFill: 'M216,64H147.31l34.35-34.34a8,8,0,1,0-11.32-11.32L128,60.69,85.66,18.34A8,8,0,0,0,74.34,29.66L108.69,64H40A16,16,0,0,0,24,80V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V80A16,16,0,0,0,216,64Z',
+    animeLine: 'M197.58,129.06,146,110l-19-51.62a15.92,15.92,0,0,0-29.88,0L78,110,26.42,129.06a16,16,0,0,0,0,29.88L78,178l19,51.62a15.92,15.92,0,0,0,29.88,0L146,178l51.62-19a16,16,0,0,0,0-29.88ZM137.1,164.08a8,8,0,0,0-4.78,4.78L112,224.21,91.68,168.86a8,8,0,0,0-4.78-4.78L31.55,144,86.9,123.92a8,8,0,0,0,4.78-4.78L112,63.79l20.32,55.35a8,8,0,0,0,4.78,4.78L192.45,144ZM144,40a8,8,0,0,1,8-8h16V16a8,8,0,0,1,16,0V32h16a8,8,0,0,1,0,16H184V64a8,8,0,0,1-16,0V48H152A8,8,0,0,1,144,40ZM248,88a8,8,0,0,1-8,8h-8v8a8,8,0,0,1-16,0V96h-8a8,8,0,0,1,0-16h8V72a8,8,0,0,1,16,0v8h8A8,8,0,0,1,248,88Z',
+    animeFill: 'M197.58,129.06,146,110l-19-51.62a15.92,15.92,0,0,0-29.88,0L78,110,26.42,129.06a16,16,0,0,0,0,29.88L78,178l19,51.62a15.92,15.92,0,0,0,29.88,0L146,178l51.62-19a16,16,0,0,0,0-29.88ZM144,40a8,8,0,0,1,8-8h16V16a8,8,0,0,1,16,0V32h16a8,8,0,0,1,0,16H184V64a8,8,0,0,1-16,0V48H152A8,8,0,0,1,144,40ZM248,88a8,8,0,0,1-8,8h-8v8a8,8,0,0,1-16,0V96h-8a8,8,0,0,1,0-16h8V72a8,8,0,0,1,16,0v8h8A8,8,0,0,1,248,88Z',
+    libraryLine: 'M184,32H72A16,16,0,0,0,56,48V224a8,8,0,0,0,12.24,6.78L128,193.43l59.77,37.35A8,8,0,0,0,200,224V48A16,16,0,0,0,184,32Zm0,177.57-51.77-32.35a8,8,0,0,0-8.48,0L72,209.57V48H184Z',
+    libraryFill: 'M184,32H72A16,16,0,0,0,56,48V224a8,8,0,0,0,12.24,6.78L128,193.43l59.77,37.35A8,8,0,0,0,200,224V48A16,16,0,0,0,184,32Z',
+    historyLine: 'M136,80v43.47l36.12,21.67a8,8,0,0,1-8.24,13.72l-40-24A8,8,0,0,1,120,128V80a8,8,0,0,1,16,0Zm-8-48A95.44,95.44,0,0,0,60.08,60.15C52.81,67.51,46.35,74.59,40,82V64a8,8,0,0,0-16,0v40a8,8,0,0,0,8,8H72a8,8,0,0,0,0-16H49c7.15-8.42,14.27-16.35,22.39-24.57a80,80,0,1,1,1.66,114.75,8,8,0,1,0-11,11.64A96,96,0,1,0,128,32Z',
+    historyFill: 'M128,24A104,104,0,0,0,54.44,54.5C47.74,61.28,41.61,68,36,74.73V64a8,8,0,0,0-16,0v40a8,8,0,0,0,8,8H68a8,8,0,0,0,0-16H46.15c6.59-7.82,13.38-15.46,20.92-23.09A88,88,0,1,1,69.67,198.2,8,8,0,0,0,58.65,209.8,104,104,0,1,0,128,24Zm12,104a8,8,0,0,1-3.88,6.86l0,0-36,21.6a8,8,0,0,1-8.24-13.72L124,123.47V80a8,8,0,0,1,16,0Z',
+    bellLine: 'M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216ZM48,184c7.7-13.24,16-43.92,16-80a64,64,0,1,1,128,0c0,36.05,8.28,66.73,16,80Z',
+    tvModeLine: 'M208,40H48A24,24,0,0,0,24,64V176a24,24,0,0,0,24,24H208a24,24,0,0,0,24-24V64A24,24,0,0,0,208,40Zm8,136a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V64a8,8,0,0,1,8-8H208a8,8,0,0,1,8,8Zm-48,48a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,224Zm-11.56-97.32-44-28A8,8,0,0,0,100,105.43v56a8,8,0,0,0,12.44,6.65l44-28a8,8,0,0,0,0-13.4Z',
+    expandPanel: 'M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200ZM165.66,122.34a8,8,0,0,1,0,11.32l-24,24a8,8,0,0,1-11.32-11.32L148.69,128l-18.35-18.34a8,8,0,0,1,11.32-11.32Z',
+    collapsePanel: 'M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200ZM173.66,146.34a8,8,0,0,1-11.32,11.32l-24-24a8,8,0,0,1,0-11.32l24-24a8,8,0,0,1,11.32,11.32L155.31,128Z',
+    userLine: 'M230.92,212c-15.23-26.33-38.7-45.21-66.09-54.16a72,72,0,1,0-73.66,0C63.78,166.78,40.31,185.66,25.08,212a8,8,0,1,0,13.85,8c18.84-32.56,52.14-52,89.07-52s70.23,19.44,89.07,52a8,8,0,1,0,13.85-8ZM72,96a56,56,0,1,1,56,56A56.06,56.06,0,0,1,72,96Z'
+  };
+
+  function sidebarDualIcon(lineKey, fillKey) {
+    return `<span class="kaira-sb-icon" aria-hidden="true">` +
+      `<svg class="kaira-ico-line" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg"><path d="${SIDEBAR_ICONS[lineKey]}"></path></svg>` +
+      `<svg class="kaira-ico-fill" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg"><path d="${SIDEBAR_ICONS[fillKey]}"></path></svg>` +
+      `</span>`;
+  }
+
+  function sidebarSingleIcon(key) {
+    return `<span class="kaira-sb-icon" aria-hidden="true">` +
+      `<svg viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg"><path d="${SIDEBAR_ICONS[key]}"></path></svg>` +
+      `</span>`;
+  }
+
+  function readSidebarCollapsedPreference() {
+    try {
+      const saved = localStorage.getItem(SIDEBAR_COLLAPSE_KEY);
+      if (saved === '0') return false;
+      return true;
+    } catch {
+      return true;
+    }
+  }
+
+  function applySidebarCollapsedState(collapsed) {
+    if (!document.body) return;
+    document.body.classList.toggle('kaira-sidebar-expanded', !collapsed);
+    const toggleBtn = document.querySelector('#kaira-desktop-sidebar button[data-sb-action="toggle"]');
+    if (toggleBtn) {
+      toggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      toggleBtn.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+      toggleBtn.setAttribute('data-tooltip', collapsed ? 'Expand' : 'Collapse');
+      const iconWrap = toggleBtn.querySelector('.kaira-sb-icon svg path');
+      if (iconWrap) iconWrap.setAttribute('d', collapsed ? SIDEBAR_ICONS.expandPanel : SIDEBAR_ICONS.collapsePanel);
+      const label = toggleBtn.querySelector('.kaira-sb-label');
+      if (label) label.textContent = collapsed ? 'Expand' : 'Collapse';
+    }
+    const popover = document.getElementById('flicx-notes-popover');
+    if (popover && popover.classList.contains('notes-open')) {
+      positionNotificationsPopover(popover);
+    }
+  }
+
+  function syncDesktopTvModeButton() {
+    const btn = document.querySelector('#kaira-desktop-sidebar button[data-sb-action="tv-mode"]');
+    if (!btn) return;
+    const isActive = desktopTvModeActive || Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    btn.setAttribute('data-sb-active', isActive ? 'true' : 'false');
+    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    btn.setAttribute('aria-label', isActive ? 'Exit TV Mode' : 'TV Mode');
+    btn.setAttribute('data-tooltip', isActive ? 'Exit TV Mode' : 'TV Mode');
+    const label = btn.querySelector('.kaira-sb-label');
+    if (label) label.textContent = isActive ? 'Exit TV Mode' : 'TV Mode';
+  }
+
+  async function toggleDesktopTvMode() {
+    const next = !(desktopTvModeActive || Boolean(document.fullscreenElement || document.webkitFullscreenElement));
+    try {
+      if (window.electronAPI && typeof window.electronAPI.setFullscreen === 'function') {
+        await window.electronAPI.setFullscreen(next);
+        desktopTvModeActive = next;
+      } else if (next) {
+        const el = document.documentElement;
+        if (el.requestFullscreen) await el.requestFullscreen();
+        else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+        desktopTvModeActive = true;
+      } else {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+        desktopTvModeActive = false;
+      }
+    } catch {
+      desktopTvModeActive = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    }
+    syncDesktopTvModeButton();
+  }
+
+  function scrollToLibraryHistory() {
+    const attempt = (retriesLeft) => {
+      const target = document.getElementById('kaira-library-cw-section') || document.querySelector('main section.section');
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+      if (retriesLeft > 0) setTimeout(() => attempt(retriesLeft - 1), 120);
+    };
+    setTimeout(() => attempt(8), 60);
+  }
+
+  function syncDesktopSidebarActiveState(rawPath, rawHash) {
+    const sb = document.getElementById('kaira-desktop-sidebar');
+    if (!sb) return;
+    const cleanCurrent = normalizeRoutePath(rawPath || window.location.pathname || '/');
+    const hashStr = typeof rawHash === 'string'
+      ? rawHash
+      : (String(rawPath || '').includes('#') ? '#' + String(rawPath).split('#')[1] : window.location.hash || '');
+    const isHistoryActive = cleanCurrent === '/library' && hashStr.toLowerCase() === '#history';
+
+    sb.querySelectorAll('a[data-sb-route]').forEach(link => {
+      const routeKey = link.getAttribute('data-sb-route');
+      let isActive = false;
+      if (routeKey === 'home') isActive = cleanCurrent === '/' || cleanCurrent === '/index.html';
+      else if (routeKey === 'search') isActive = cleanCurrent === '/search' || cleanCurrent.startsWith('/search/');
+      else if (routeKey === 'discover') isActive = cleanCurrent === '/discover' || cleanCurrent.startsWith('/discover/') || cleanCurrent.startsWith('/genres/');
+      else if (routeKey === 'movies') isActive = cleanCurrent === '/movies' || cleanCurrent.startsWith('/movies/') || cleanCurrent.startsWith('/movie/');
+      else if (routeKey === 'tv') isActive = cleanCurrent === '/tv' || cleanCurrent.startsWith('/tv/');
+      else if (routeKey === 'anime') isActive = cleanCurrent === '/anime' || cleanCurrent.startsWith('/anime/');
+      else if (routeKey === 'library') isActive = cleanCurrent === '/library' && !isHistoryActive;
+      else if (routeKey === 'history') isActive = isHistoryActive;
+
+      if (isActive) {
+        link.setAttribute('aria-current', 'page');
+        link.classList.add('kaira-sb-active');
+      } else {
+        link.removeAttribute('aria-current');
+        link.classList.remove('kaira-sb-active');
+      }
+    });
+  }
+
+  function initDesktopSidebar() {
+    if (!document.body) return;
+    document.body.classList.add('kaira-sidebar-enabled');
+
+    let sb = document.getElementById('kaira-desktop-sidebar');
+    if (!sb) {
+      sb = document.createElement('aside');
+      sb.id = 'kaira-desktop-sidebar';
+      sb.setAttribute('aria-label', 'Sidebar navigation');
+      sb.innerHTML = `
+        <a class="kaira-sb-brand" href="${escapeAttr(withBasePath('/'))}" aria-label="Kaira home">
+          <svg class="kaira-sb-brand-mark" viewBox="0 0 796 757" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <rect transform="translate(195 150)" x="0.5" y="0.5" width="146" height="452" rx="73" fill="#F25C05" stroke="url(#kaira-sb-g0)"/>
+            <path transform="translate(196 333)" d="M144.5 195.616C144.5 235.874 112.259 268.5 72.5 268.5C32.7414 268.5 0.500104 235.874 0.5 195.616V181.902C38.0057 125.417 93.8697 47.5687 144.5 1.13867V195.616Z" fill="url(#kaira-sb-g1)" fill-opacity="0.5" stroke="url(#kaira-sb-g2)"/>
+            <path transform="translate(341 234)" d="M69.3506 30.9248C86.8558 13.564 114.469 11.7324 134.114 26.6279L244.233 110.122C269.874 129.564 270.442 167.917 245.387 188.108L81.0605 320.534C48.6786 346.63 0.500306 323.58 0.5 281.992V99.209L69.3506 30.9248Z" fill="url(#kaira-sb-g3)" stroke="url(#kaira-sb-g4)"/>
+            <defs>
+              <linearGradient id="kaira-sb-g0" x1="73.5" y1="0" x2="73.5" y2="453" gradientUnits="userSpaceOnUse"><stop stop-color="white" stop-opacity="0.5"/><stop offset="1" stop-color="#F25C05"/></linearGradient>
+              <linearGradient id="kaira-sb-g1" x1="72.5" y1="0" x2="72.5" y2="269" gradientUnits="userSpaceOnUse"><stop stop-color="#F25C05"/><stop offset="1" stop-color="white"/></linearGradient>
+              <linearGradient id="kaira-sb-g2" x1="72.5" y1="0" x2="72.5" y2="269" gradientUnits="userSpaceOnUse"><stop stop-color="white" stop-opacity="0.5"/><stop offset="1" stop-color="#F25C05" stop-opacity="0"/></linearGradient>
+              <linearGradient id="kaira-sb-g3" x1="147.75" y1="0" x2="147.75" y2="386.5" gradientUnits="userSpaceOnUse"><stop stop-color="#F25C05"/><stop offset="1" stop-color="white"/></linearGradient>
+              <linearGradient id="kaira-sb-g4" x1="147.75" y1="0" x2="147.75" y2="386.5" gradientUnits="userSpaceOnUse"><stop stop-color="white" stop-opacity="0.5"/><stop offset="1" stop-color="#F25C05" stop-opacity="0"/></linearGradient>
+            </defs>
+          </svg>
+          <span class="kaira-sb-wordmark">Kaira</span>
+        </a>
+        <div class="kaira-sb-scroll">
+          <nav aria-label="Primary sidebar">
+            <ul class="kaira-sb-group">
+              <li><a class="kaira-sb-item" data-sb-route="home" data-tooltip="Home" href="${escapeAttr(withBasePath('/'))}">${sidebarDualIcon('homeLine', 'homeFill')}<span class="kaira-sb-label">Home</span></a></li>
+              <li><a class="kaira-sb-item" data-sb-route="search" data-tooltip="Search" href="${escapeAttr(withBasePath('/search'))}">${sidebarDualIcon('searchLine', 'searchFill')}<span class="kaira-sb-label">Search</span></a></li>
+              <li><a class="kaira-sb-item" data-sb-route="discover" data-tooltip="Discover" href="${escapeAttr(withBasePath('/discover'))}">${sidebarDualIcon('discoverLine', 'discoverFill')}<span class="kaira-sb-label">Discover</span></a></li>
+              <li><a class="kaira-sb-item" data-sb-route="movies" data-tooltip="Movies" href="${escapeAttr(withBasePath('/movies'))}">${sidebarDualIcon('moviesLine', 'moviesFill')}<span class="kaira-sb-label">Movies</span></a></li>
+              <li><a class="kaira-sb-item" data-sb-route="tv" data-tooltip="TV Shows" href="${escapeAttr(withBasePath('/tv'))}">${sidebarDualIcon('tvLine', 'tvFill')}<span class="kaira-sb-label">TV Shows</span></a></li>
+              <li><a class="kaira-sb-item" data-sb-route="anime" data-tooltip="Anime" href="${escapeAttr(withBasePath('/anime'))}">${sidebarDualIcon('animeLine', 'animeFill')}<span class="kaira-sb-label">Anime</span></a></li>
+            </ul>
+          </nav>
+          <hr class="kaira-sb-divider" aria-hidden="true"/>
+          <div class="kaira-sb-heading" aria-hidden="true">Library</div>
+          <nav aria-label="Library sidebar">
+            <ul class="kaira-sb-group">
+              <li><a class="kaira-sb-item" data-sb-route="library" data-tooltip="Library" href="${escapeAttr(withBasePath('/library'))}">${sidebarDualIcon('libraryLine', 'libraryFill')}<span class="kaira-sb-label">Library</span></a></li>
+              <li><a class="kaira-sb-item" data-sb-route="history" data-tooltip="History" href="${escapeAttr(withBasePath('/library#history'))}">${sidebarDualIcon('historyLine', 'historyFill')}<span class="kaira-sb-label">History</span></a></li>
+            </ul>
+          </nav>
+          <div class="kaira-sb-spacer" aria-hidden="true"></div>
+        </div>
+        <div class="kaira-sb-bottom">
+          <button type="button" class="kaira-sb-item notes-bell" data-sb-action="notifications" data-tooltip="Notifications" aria-label="Notifications" aria-haspopup="dialog" aria-expanded="false">${sidebarSingleIcon('bellLine')}<span class="kaira-sb-label">Notifications</span></button>
+          <button type="button" class="kaira-sb-item" data-sb-action="tv-mode" data-tooltip="TV Mode" aria-label="TV Mode" aria-pressed="false">${sidebarSingleIcon('tvModeLine')}<span class="kaira-sb-label">TV Mode</span></button>
+          <button type="button" class="kaira-sb-item" data-sb-action="toggle" data-tooltip="Expand" aria-label="Expand sidebar" aria-expanded="false">${sidebarSingleIcon('expandPanel')}<span class="kaira-sb-label">Expand</span></button>
+          <button type="button" class="kaira-sb-item kaira-sb-profile settings-btn" data-sb-action="settings" data-tooltip="Guest · Settings" aria-label="Guest Settings" aria-haspopup="dialog"><span class="kaira-sb-avatar" aria-hidden="true"><svg viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg"><path d="${SIDEBAR_ICONS.userLine}"></path></svg></span><span class="kaira-sb-profile-meta"><span class="kaira-sb-profile-name">Guest</span><span class="kaira-sb-profile-sub">Settings</span></span></button>
+        </div>
+      `;
+      document.body.prepend(sb);
+    }
+
+    applySidebarCollapsedState(readSidebarCollapsedPreference());
+    syncDesktopTvModeButton();
+    syncDesktopSidebarActiveState(window.location.pathname, window.location.hash);
+
+    if (desktopSidebarBound) return;
+    desktopSidebarBound = true;
+
+    sb.addEventListener('click', (e) => {
+      const toggleBtn = e.target.closest('button[data-sb-action="toggle"]');
+      if (toggleBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const isCurrentlyExpanded = document.body.classList.contains('kaira-sidebar-expanded');
+        const nextCollapsed = isCurrentlyExpanded;
+        try { localStorage.setItem(SIDEBAR_COLLAPSE_KEY, nextCollapsed ? '1' : '0'); } catch {}
+        applySidebarCollapsedState(nextCollapsed);
+        return;
+      }
+
+      const tvBtn = e.target.closest('button[data-sb-action="tv-mode"]');
+      if (tvBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleDesktopTvMode();
+        return;
+      }
+    });
+
+    const onFsChange = () => {
+      desktopTvModeActive = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      syncDesktopTvModeButton();
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    window.addEventListener('hashchange', () => {
+      syncDesktopSidebarActiveState(window.location.pathname, window.location.hash);
+    });
+  }
+
   function updateActiveNavTabs(currentPath) {
     const cleanCurrent = normalizeRoutePath(currentPath || window.location.pathname || '/');
+    syncDesktopSidebarActiveState(currentPath || window.location.pathname || '/');
     document.querySelectorAll('.top-tabs a, .top-nav a, nav[aria-label="Primary"] a, nav.tab-bar a, .site-header a').forEach(a => {
       const href = a.getAttribute('href');
       if (!href || href.startsWith('#')) return;
@@ -14318,7 +14990,14 @@
 
         stashCardMetaFromElement(link, url.pathname);
         e.preventDefault();
-        navigateTo(url.pathname + url.search);
+        const targetWithHash = (normalizeRoutePath(url.pathname) === '/library' && url.hash === '#history')
+          ? url.pathname + url.search + url.hash
+          : url.pathname + url.search;
+        if (targetWithHash === currentRenderedPath && normalizeRoutePath(url.pathname) === '/library' && url.hash === '#history') {
+          scrollToLibraryHistory();
+          return;
+        }
+        navigateTo(targetWithHash);
       } catch (err) {}
     }, true);
 
@@ -14417,6 +15096,7 @@
 
     try { rewriteProxyImagesInDom(document); } catch (e) {}
     try { injectLiquidGlassStyles(); applyLiquidChromeAttributes(); } catch (e) { console.error('Liquid glass error', e); }
+    try { initDesktopSidebar(); } catch (e) { console.error('Desktop sidebar error', e); }
 
     // Guard direct deep-links / reloads on static hosts (e.g. Firebase Hosting ** -> /index.html)
     let initialDynamicHydrate = null;
