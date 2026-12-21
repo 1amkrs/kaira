@@ -7116,10 +7116,101 @@
     document.documentElement.setAttribute('data-watchlist', items.length ? 'some' : 'empty');
 
     if (cleanPath !== '/library') return;
-    renderContinueWatchingLibraryRail();
 
-    const grid = document.querySelector('ul.film-grid');
-    const emptyState = document.querySelector('.empty-state');
+    const isHistoryView = (window.location.hash || '').toLowerCase() === '#history';
+    const librarySection = document.querySelector('section[aria-labelledby="library-title"]');
+    const cwSection = document.getElementById('kaira-library-cw-section');
+    const existingHistoryView = document.getElementById('kaira-history-view');
+
+    if (isHistoryView) {
+      if (cwSection) cwSection.remove();
+      if (librarySection) librarySection.style.display = 'none';
+      document.title = 'History · Kaira';
+
+      const historyItems = getContinueWatchingItems();
+      const cardsHtml = historyItems.map(item => {
+        const pct = Math.max(0, Math.min(100, Number(item.progressPercent) || 0));
+        const href = withBasePath(item.watchUrl || (item.kind === 'show' ? `/tv/${item.slug}` : `/movie/${item.slug}`));
+        const poster = safeImageUrl(item.poster || (item.id ? `https://s.fli.cx/a/poster/large/${item.id}/img` : ''));
+        const subtitle = item.season && item.episode ? `S${item.season} E${item.episode}` : (item.year || '');
+        return `
+          <li>
+            <div class="card" style="--tone:${escapeAttr(safeColor(item.tone, '#1e2630'))}">
+              <div class="card-art card-poster">
+                <span class="card-pic">
+                  ${poster ? `<img src="${escapeAttr(poster)}" alt="" loading="lazy" decoding="async" draggable="false" referrerpolicy="no-referrer" style="opacity:1;object-fit:cover;width:100%;height:100%;">` : ''}
+                </span>
+                <span class="card-fallback" aria-hidden="true">${escapeHtml(item.title || item.slug)}</span>
+                <span class="card-over">
+                  <span class="card-over-cap">
+                    <span class="card-over-title" aria-hidden="true">${escapeHtml(item.title || item.slug)}</span>
+                    <span class="card-over-meta">
+                      ${subtitle ? `<span class="card-over-genre">${escapeHtml(subtitle)}</span>` : ''}
+                      ${pct > 0 ? `<span class="card-over-year">${pct}% watched</span>` : ''}
+                    </span>
+                  </span>
+                </span>
+                ${pct > 0 ? `<span aria-hidden="true" style="position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,0.22);z-index:4;"><span style="display:block;height:100%;width:${pct}%;background:#f5c518;"></span></span>` : ''}
+                <a href="${escapeAttr(href)}" class="card-link" aria-label="${escapeAttr(item.title || item.slug)}"></a>
+              </div>
+            </div>
+          </li>`;
+      }).join('');
+
+      const historyHtml = `
+        <section id="kaira-history-view" aria-labelledby="history-title" class="section">
+          <div class="shell gutter">
+            <div class="mb-6 flex min-h-[2.75rem] flex-wrap items-center justify-between gap-3">
+              <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <h1 id="history-title" class="flex items-baseline gap-3">
+                  <span class="section-title text-section font-semibold">History</span>
+                  <span class="text-[0.9375rem] font-medium text-fg-subtle" aria-live="polite">${historyItems.length ? `${historyItems.length} ${historyItems.length === 1 ? 'title' : 'titles'}` : ''}</span>
+                </h1>
+                <p class="text-[0.9375rem] text-fg-subtle">Titles you recently started watching</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2.5">
+                ${historyItems.length ? `<button type="button" id="kaira-clear-history-btn" class="btn btn-quiet btn-sm px-3">Clear history</button>` : ''}
+              </div>
+            </div>
+            ${historyItems.length ? `<ul class="film-grid" aria-label="Your watch history">${cardsHtml}</ul>` : `
+              <div class="empty-state">
+                <h2 class="mt-8 text-[1.375rem] font-semibold tracking-[-0.015em]">No watch history yet</h2>
+                <p class="mt-2 max-w-[28rem] text-[0.9375rem] leading-[1.55] text-fg-subtle">Movies and episodes you start watching appear here so you can pick right back up.</p>
+                <a class="btn btn-primary mt-7" href="${escapeAttr(withBasePath('/discover'))}"><span>Explore Discover</span></a>
+              </div>
+            `}
+          </div>
+        </section>`;
+
+      if (existingHistoryView) {
+        existingHistoryView.outerHTML = historyHtml;
+      } else if (librarySection && librarySection.parentNode) {
+        librarySection.insertAdjacentHTML('beforebegin', historyHtml);
+      }
+
+      const clearBtn = document.getElementById('kaira-clear-history-btn');
+      if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+          try {
+            localStorage.removeItem(CONTINUE_WATCHING_KEY);
+            localStorage.removeItem(LEGACY_CONTINUE_WATCHING_KEY);
+          } catch {}
+          showKairaToast('Watch history cleared');
+          try { refreshContinueWatchingUI(); } catch {}
+          renderLibraryPage();
+        });
+      }
+      return;
+    }
+
+    // Standard Library (Watchlist only) view
+    if (existingHistoryView) existingHistoryView.remove();
+    if (cwSection) cwSection.remove();
+    if (librarySection) librarySection.style.display = '';
+    document.title = 'Library · Kaira';
+
+    const grid = document.querySelector('section[aria-labelledby="library-title"] ul.film-grid');
+    const emptyState = document.querySelector('section[aria-labelledby="library-title"] .empty-state');
     const countEl = document.querySelector('#library-title span:nth-of-type(2)');
     if (countEl) {
       countEl.textContent = items.length ? `${items.length} ${items.length === 1 ? 'title' : 'titles'}` : '';
@@ -7129,6 +7220,7 @@
 
     if (items.length === 0) {
       grid.innerHTML = '';
+      grid.style.display = 'none';
       if (emptyState) emptyState.style.display = '';
       return;
     }
@@ -7165,8 +7257,8 @@
       saveWatchlistItems(enriched);
     }
 
-    // Abort if user navigated away during fetch
-    if (normalizeRoutePath(window.location.pathname) !== '/library') return;
+    // Abort if user navigated away or switched to History tab during fetch
+    if (normalizeRoutePath(window.location.pathname) !== '/library' || (window.location.hash || '').toLowerCase() === '#history') return;
 
     grid.innerHTML = enriched
       .map(item => `<li>${renderPosterCardHtml(item)}</li>`)
@@ -12702,7 +12794,7 @@
           transition: padding-left 0.26s cubic-bezier(0.22, 1, 0.36, 1) !important;
         }
         body.kaira-sidebar-enabled:not(.kaira-watching) .over-backdrop {
-          padding-top: 2.25rem !important;
+          padding-top: 5.25rem !important;
         }
         body.kaira-sidebar-enabled:not(.kaira-watching) .search-top {
           padding-top: 3rem !important;
@@ -14436,12 +14528,8 @@
     // 4. Update Navigation active tabs
     updateActiveNavTabs(targetPath);
 
-    // 5. Scroll to top (or Library Continue Watching / History anchor)
-    if (normalizeRoutePath(targetPath) === '/library' && String(targetPath || '').includes('#history')) {
-      scrollToLibraryHistory();
-    } else {
-      window.scrollTo(0, 0);
-    }
+    // 5. Scroll to top when navigating between views
+    window.scrollTo(0, 0);
 
     // 6. Reinitialize page features
     reinitPageFeatures();
@@ -15702,11 +15790,18 @@
 
         stashCardMetaFromElement(link, url.pathname);
         e.preventDefault();
-        const targetWithHash = (normalizeRoutePath(url.pathname) === '/library' && url.hash === '#history')
+        const isLibHistoryTarget = normalizeRoutePath(url.pathname) === '/library';
+        const targetWithHash = (isLibHistoryTarget && url.hash === '#history')
           ? url.pathname + url.search + url.hash
           : url.pathname + url.search;
-        if (targetWithHash === currentRenderedPath && normalizeRoutePath(url.pathname) === '/library' && url.hash === '#history') {
-          scrollToLibraryHistory();
+        if (isLibHistoryTarget && normalizeRoutePath(window.location.pathname) === '/library') {
+          if (targetWithHash !== window.location.pathname + window.location.search + window.location.hash) {
+            window.history.pushState({ path: targetWithHash }, '', targetWithHash);
+            currentRenderedPath = targetWithHash;
+          }
+          updateActiveNavTabs(targetWithHash);
+          window.scrollTo(0, 0);
+          renderLibraryPage();
           return;
         }
         navigateTo(targetWithHash);
@@ -15714,7 +15809,7 @@
     }, true);
 
     window.addEventListener('popstate', () => {
-      navigateTo(window.location.pathname + window.location.search, false);
+      navigateTo(window.location.pathname + window.location.search + window.location.hash, false);
     });
 
     window.addEventListener('pageshow', () => {
