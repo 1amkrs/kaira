@@ -100,7 +100,9 @@ function startDesktopStaticServer() {
       }
       const mod = await fsPlusModPromise;
       if (!cachedFsPlusResolver) {
-        cachedFsPlusResolver = mod.createFsPlusResolver();
+        cachedFsPlusResolver = typeof mod.createCombinedArchiveResolver === 'function'
+          ? mod.createCombinedArchiveResolver()
+          : mod.createFsPlusResolver();
       }
       return { mod, resolver: cachedFsPlusResolver };
     };
@@ -152,6 +154,7 @@ function startDesktopStaticServer() {
               country: parsed.searchParams.get('country') || '',
               genres: parsed.searchParams.get('genres') || '',
               isAnime: parsed.searchParams.get('anime') === '1',
+              source: parsed.searchParams.get('source') || 'all',
             });
             res.writeHead(200, {
               'Content-Type': 'application/json; charset=utf-8',
@@ -173,7 +176,10 @@ function startDesktopStaticServer() {
               res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
               return res.end(JSON.stringify({ error: 'Disallowed archive subtitle URL' }));
             }
-            return await proxyUpstream(target, 'https://fs.plus.net.bd/', req, res, 'text/plain; charset=utf-8');
+            const referer = typeof loaded.mod.getArchiveReferer === 'function'
+              ? loaded.mod.getArchiveReferer(target)
+              : 'https://fs.plus.net.bd/';
+            return await proxyUpstream(target, referer, req, res, 'text/plain; charset=utf-8');
           } catch (err) {
             res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
             return res.end(err?.message || 'Archive subtitle error');

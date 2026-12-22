@@ -857,8 +857,8 @@
     if (!Array.isArray(hlsServers) || hlsServers.length === 0) return [];
     const checks = await Promise.all(hlsServers.map(async (srv) => {
       if (!srv || !srv.src || srv.kind === 'embed') return { srv, alive: false, verifiedLive: false };
-      if (srv.kind === 'mp4') {
-        return { srv: { ...srv, verifiedLive: true }, alive: true, verifiedLive: true };
+      if (srv.kind === 'mp4' || srv.kind === 'mkv') {
+        return { srv, alive: true, verifiedLive: Boolean(srv.verifiedLive) };
       }
       const isDedicatedOrSteady = srv.group === 'dedicated' || srv.steady === true;
       const rawUrl = String(srv.src).trim();
@@ -931,11 +931,19 @@
       }
     }));
 
-    const dedicated = checks.filter(c => c.alive && c.srv.group === 'dedicated').map(c => c.srv);
+    const dedicated = checks
+      .filter(c => c.alive && c.srv.group === 'dedicated')
+      .map(c => c.srv)
+      .sort((a, b) => {
+        const score = (s) => (s.verifiedLive ? 0 : 1) + (s.kind === 'mkv' ? 4 : 0) + (s.steady ? 0 : 2);
+        return score(a) - score(b);
+      });
+    const primaryDedicated = dedicated.filter(s => s.kind !== 'mkv');
+    const secondaryMkv = dedicated.filter(s => s.kind === 'mkv');
     const liveVerified = checks.filter(c => c.alive && c.verifiedLive && c.srv.group !== 'dedicated').map(c => c.srv);
     const liveOther = checks.filter(c => c.alive && !c.verifiedLive && c.srv.group !== 'dedicated').map(c => c.srv);
-    if (dedicated.length > 0 || liveVerified.length > 0) {
-      return [...dedicated, ...liveVerified, ...liveOther];
+    if (primaryDedicated.length > 0 || liveVerified.length > 0 || secondaryMkv.length > 0) {
+      return [...primaryDedicated, ...liveVerified, ...secondaryMkv, ...liveOther];
     }
     const backupWithHas = checks.filter(c => !c.alive && c.timedOutFallback).map(c => c.srv);
     return [...liveOther, ...backupWithHas];
@@ -1132,16 +1140,21 @@
       const rawSources = Array.isArray(apiResult.data.sources) ? apiResult.data.sources : [];
       const rawSubs = Array.isArray(apiResult.data.subtitles) ? apiResult.data.subtitles : [];
       const sources = rawSources
-        .filter(s => s && typeof s.src === 'string' && /^https:\/\/fs\.plus\.net\.bd\//i.test(s.src))
-        .map(s => ({
-          ...s,
-          kind: 'mp4',
-          group: 'dedicated',
-          steady: true,
-          verifiedLive: true,
-          noCors: true,
-          isArchive: true,
-        }));
+        .filter(s => s && typeof s.src === 'string' && /^https:\/\/(?:fs\.plus\.net\.bd|a\.111477\.xyz)\//i.test(s.src))
+        .map(s => {
+          const is111477 = /^https:\/\/a\.111477\.xyz\//i.test(s.src);
+          const kind = (s.kind === 'mkv' || /\.mkv(?:[?#]|$)/i.test(s.src)) ? 'mkv' : 'mp4';
+          return {
+            ...s,
+            provider: s.provider || (is111477 ? '111477' : 'plusnet'),
+            kind,
+            group: 'dedicated',
+            steady: kind === 'mp4' && s.steady !== false,
+            verifiedLive: s.verifiedLive === true,
+            noCors: true,
+            isArchive: true,
+          };
+        });
       const subtitles = rawSubs
         .filter(t => t && t.src && t.language)
         .map(t => ({
@@ -1202,6 +1215,7 @@
           let sc = /^https:\/\//i.test(s.src) ? 0 : 1;
           if (s.group === 'dedicated') sc -= 10;
           if (s.steady) sc -= 6;
+          if (s.kind === 'mkv') sc += 4;
           if (s.has === true) sc -= 4;
           return sc;
         };
@@ -1229,7 +1243,9 @@
     } catch {}
 
     if (candidateHls.length > 0) {
-      const immediatePrimary = candidateHls.filter(s => s.group === 'dedicated' || s.steady === true);
+      const immediatePrimary = candidateHls
+        .filter(s => (s.group === 'dedicated' && s.kind !== 'mkv') || s.steady === true);
+      const immediateMkv = candidateHls.filter(s => s.kind === 'mkv');
       if (typeof onBackgroundRefine === 'function') {
         const preflightPromise = preflightHlsCandidates(candidateHls);
         preflightPromise.then((verifiedHls) => {
@@ -1239,8 +1255,8 @@
         }).catch(() => {});
 
         if (immediatePrimary.length > 0) {
-          const quickBackups = candidateHls.filter(s => s.group !== 'dedicated' && !s.steady).slice(0, 3);
-          return buildNormalizedServerList([...immediatePrimary, ...quickBackups, ...addonEmbeds], activeEmbedOpts, isShow, seasonNum, episodeNum);
+          const quickBackups = candidateHls.filter(s => s.group !== 'dedicated' && !s.steady && s.kind !== 'mkv').slice(0, 3);
+          return buildNormalizedServerList([...immediatePrimary, ...quickBackups, ...immediateMkv, ...addonEmbeds], activeEmbedOpts, isShow, seasonNum, episodeNum);
         }
 
         const fastVerified = await Promise.race([
@@ -2742,6 +2758,7 @@
             <span class="atv-pop-item-label">
               <span>${escapeHtml(srv.name)}</span>
               ${srv.quality ? `<span class="atv-pop-meta">${escapeHtml(srv.quality)}</span>` : ''}
+              ${srv.kind === 'mkv' ? '<span class="atv-pop-meta">MKV</span>' : ''}
               ${srv.group === 'dedicated'
                 ? '<span class="atv-pop-meta">Ad-Free</span>'
                 : (srv.kind === 'embed' ? '<span class="atv-pop-meta">Embed</span>' : '')}
@@ -4248,7 +4265,7 @@
           videoEl.load();
         }
 
-        if (source.kind === 'mp4') {
+        if (source.kind === 'mp4' || source.kind === 'mkv') {
           attachNativeHls(Boolean(source.noCors));
           return;
         }

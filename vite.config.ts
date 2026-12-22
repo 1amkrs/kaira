@@ -14,14 +14,15 @@ import {
 } from './src/utils/kairaMiddlewareUtils';
 
 import {
-  createFsPlusResolver,
+  createCombinedArchiveResolver,
   isAllowedArchiveSubtitleUrl,
+  getArchiveReferer,
 } from './desktop/server/fsPlusArchive.mjs';
 
 const BROWSER_UA = 'Mozilla/5.0';
 
 const titleMetaCache = new Map<string, any>();
-const fsPlusResolver = createFsPlusResolver();
+const archiveResolver = createCombinedArchiveResolver();
 
 function createKairaMiddleware(rootDir: string) {
   const publicPath = path.resolve(rootDir, 'public');
@@ -300,11 +301,11 @@ function createKairaMiddleware(rootDir: string) {
       }
     }
 
-    // 1b-1. PlusNet direct MP4/SRT archive resolver (fs.plus.net.bd)
+    // 1b-1. Direct archive resolver (fs.plus.net.bd + a.111477.xyz)
     if (reqUrl.startsWith('/api/archive/sources')) {
       try {
         const parsed = new URL(reqUrl, 'http://localhost');
-        const result = await fsPlusResolver.resolve({
+        const result = await archiveResolver.resolve({
           title: parsed.searchParams.get('title') || '',
           year: parsed.searchParams.get('year') || null,
           kind: parsed.searchParams.get('kind') || 'movie',
@@ -314,6 +315,7 @@ function createKairaMiddleware(rootDir: string) {
           country: parsed.searchParams.get('country') || '',
           genres: parsed.searchParams.get('genres') || '',
           isAnime: parsed.searchParams.get('anime') === '1',
+          source: parsed.searchParams.get('source') || 'all',
         });
         res.statusCode = 200;
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -334,7 +336,9 @@ function createKairaMiddleware(rootDir: string) {
           res.setHeader('Content-Type', 'application/json');
           return res.end(JSON.stringify({ error: 'Disallowed archive subtitle URL' }));
         }
-        const subRes = await fetch(target, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+        const subRes = await fetch(target, {
+          headers: { 'User-Agent': 'Mozilla/5.0', Referer: getArchiveReferer(target) },
+        });
         const buf = Buffer.from(await subRes.arrayBuffer());
         res.statusCode = subRes.status;
         res.setHeader('Content-Type', subRes.headers.get('content-type') || 'text/plain; charset=utf-8');

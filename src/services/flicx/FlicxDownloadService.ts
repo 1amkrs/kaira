@@ -11,8 +11,14 @@ export interface TitleDownloadPackage {
   title: string;
   year?: number;
   folderUrl: string;
+  alternateFolderUrls?: Array<{ label: string; url: string }>;
   files: DownloadFile[];
 }
+
+export const ARCHIVE_SOURCES = [
+  { id: 'plusnet', label: 'PlusNet Archive', baseUrl: 'https://fs.plus.net.bd/' },
+  { id: '111477', label: '111477 Archive', baseUrl: 'https://a.111477.xyz/' },
+] as const;
 
 export class FlicxDownloadService {
   private static cleanName(name: string): string {
@@ -81,6 +87,10 @@ export class FlicxDownloadService {
       title,
       year: yr,
       folderUrl,
+      alternateFolderUrls: [
+        { label: 'PlusNet Archive', url: `https://fs.plus.net.bd/Movies/English/${encodeURIComponent(String(yr))}/${encodedFolder}/` },
+        { label: '111477 Archive', url: folderUrl },
+      ],
       files,
     };
   }
@@ -96,7 +106,7 @@ export class FlicxDownloadService {
     const eStr = String(episode).padStart(2, '0');
     const epCode = `S${sStr}E${eStr}`;
     const encodedFolder = encodeURIComponent(cleanTitle);
-    const folderUrl = `https://a.111477.xyz/shows/${encodedFolder}/Season%20${season}/`;
+    const folderUrl = `https://a.111477.xyz/tvs/${encodedFolder}/Season%20${season}/`;
     const safeTitle = cleanTitle.replace(/\s+/g, '.');
 
     const files: DownloadFile[] = [
@@ -129,6 +139,10 @@ export class FlicxDownloadService {
     return {
       title: `${title} - ${epCode}${episodeTitle ? `: ${episodeTitle}` : ''}`,
       folderUrl,
+      alternateFolderUrls: [
+        { label: 'PlusNet Archive', url: `https://fs.plus.net.bd/TV-Series/English/${encodedFolder}/` },
+        { label: '111477 Archive', url: folderUrl },
+      ],
       files,
     };
   }

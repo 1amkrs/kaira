@@ -1,12 +1,13 @@
 import {
-  createFsPlusResolver,
+  createCombinedArchiveResolver,
   isAllowedArchiveSubtitleUrl,
+  getArchiveReferer,
 } from '../desktop/server/fsPlusArchive.mjs';
 
 const UPSTREAM_ORIGIN = 'https://fli.cx';
 const STREAM_CDN_ORIGIN = 'https://s.fli.cx';
 const BROWSER_UA = 'Mozilla/5.0';
-const fsPlusResolver = createFsPlusResolver();
+const archiveResolver = createCombinedArchiveResolver();
 
 function buildCorsHeaders(extra = {}) {
   return {
@@ -29,7 +30,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === '/api/archive/sources') {
       try {
-        const result = await fsPlusResolver.resolve({
+        const result = await archiveResolver.resolve({
           title: url.searchParams.get('title') || '',
           year: url.searchParams.get('year') || null,
           kind: url.searchParams.get('kind') || 'movie',
@@ -39,6 +40,7 @@ export default {
           country: url.searchParams.get('country') || '',
           genres: url.searchParams.get('genres') || '',
           isAnime: url.searchParams.get('anime') === '1',
+          source: url.searchParams.get('source') || 'all',
         });
         return new Response(JSON.stringify(result), {
           status: 200,
@@ -59,7 +61,7 @@ export default {
           headers: buildCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }),
         });
       }
-      const subRes = await fetch(target, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      const subRes = await fetch(target, { headers: { 'User-Agent': 'Mozilla/5.0', Referer: getArchiveReferer(target) } });
       return new Response(subRes.body, {
         status: subRes.status,
         headers: buildCorsHeaders({ 'Content-Type': subRes.headers.get('content-type') || 'text/plain; charset=utf-8' }),
