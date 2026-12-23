@@ -260,11 +260,13 @@ const KAIRA_HOME_LOGO_HTML =
  */
 export function prepareServedHtml(html: string, routePath = '/'): string {
   let out = html;
-  // Remove unused preloaded Next.js chunk link tag that causes console warnings on every page
-  out = out.replace(/<link[^>]*rel=["']preload["'][^>]*href=["']\/_next\/static\/chunks\/3bep5nso12chb\.js["'][^>]*\/?>/gi, '');
+  // Remove unused preloaded Next.js chunk link tags that cause console warnings on every page
+  out = out.replace(/<link[^>]*rel=["']preload["'][^>]*href=["']\/_next\/static\/chunks\/(?:3bep5nso12chb|2qblx6s_64gnl)\.js["'][^>]*\/?>/gi, '');
+  // Strip injected Cloudflare invisible challenge loader that 404s on local/proxied hosts
+  out = out.replace(/<script\b[^>]*>(?:(?!<\/script>)[\s\S])*?\/cdn-cgi\/challenge-platform\/(?:(?!<\/script>)[\s\S])*?<\/script>/gi, '');
   // Strip unused Next.js App Router hydration scripts to shrink HTML transfer and parse time
   out = out.replace(
-    /<script\b[^>]*>(?:\s*\(?\s*(?:self\.__next_f|self\.__next_s|globalThis\["TURBOPACK"\])[\s\S]*?)<\/script>/gi,
+    /<script\b[^>]*>\s*\(?\s*(?:self\.__next_f|self\.__next_s|globalThis\["TURBOPACK"\])(?:(?!<\/script>)[\s\S])*?<\/script>/gi,
     ''
   );
   if (!out.includes('rel="preconnect" href="https://s.fli.cx"')) {
@@ -273,9 +275,14 @@ export function prepareServedHtml(html: string, routePath = '/'): string {
   // Normalize leftover visible Flicx branding text, header logo, and social preview assets to Kaira
   out = out.replace(/<a[^>]*aria-label=["']Flicx home["'][^>]*>[\s\S]*?<\/a>/gi, KAIRA_HOME_LOGO_HTML);
   out = out.replace(/·\s*Flicx<\/title>/gi, '· Kaira</title>');
+  out = out.replace(/<title>Flicx:\s*a home for films<\/title>/gi, '<title>Kaira: a home for films</title>');
+  out = out.replace(/(<meta[^>]*name=["'](?:application-name|apple-mobile-web-app-title)["'][^>]*content=["'])Flicx(["'])/gi, '$1Kaira$2');
   out = out.replace(/Popular on Flicx/g, 'Popular on Kaira');
   out = out.replace(/On Flicx since/g, 'On Kaira since');
   out = out.replace(/Watch on Flicx/g, 'Watch on Kaira');
+  out = out.replace(/Watched on Flicx/g, 'Watched on Kaira');
+  out = out.replace(/of the films on Flicx/g, 'of the films on Kaira');
+  out = out.replace(/of the shows on Flicx/g, 'of the shows on Kaira');
   out = out.replace(/https:\/\/fli\.cx\/opengraph-image(?:\?[^"'\s<>\\]*)?/gi, '/brand/og-image.png');
   out = out.replace(/<link[^>]*rel=["']alternate["'][^>]*href=["']https:\/\/fli\.cx\/feed\.xml["'][^>]*\/?>/gi, '');
 

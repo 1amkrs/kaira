@@ -1113,6 +1113,15 @@
     return results.flat().sort((a, b) => (a._addonScore || 50) - (b._addonScore || 50));
   }
 
+  function isAppleMobileClient() {
+    try {
+      const ua = navigator.userAgent || '';
+      return /iP(hone|ad|od)/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    } catch {
+      return false;
+    }
+  }
+
   async function fetchFsPlusArchiveSources(archiveMeta, isShow, seasonNum, episodeNum) {
     if (!archiveMeta || (!archiveMeta.title && !archiveMeta.tmdbId)) {
       return { sources: [], subtitles: [] };
@@ -1139,6 +1148,7 @@
       }
       const rawSources = Array.isArray(apiResult.data.sources) ? apiResult.data.sources : [];
       const rawSubs = Array.isArray(apiResult.data.subtitles) ? apiResult.data.subtitles : [];
+      const isIos = isAppleMobileClient();
       const sources = rawSources
         .filter(s => s && typeof s.src === 'string' && /^https:\/\/(?:fs\.plus\.net\.bd|a\.111477\.xyz)\//i.test(s.src))
         .map(s => {
@@ -1154,7 +1164,9 @@
             noCors: true,
             isArchive: true,
           };
-        });
+        })
+        // iOS AVFoundation cannot play Matroska (.mkv) containers natively
+        .filter(s => !(isIos && s.kind === 'mkv'));
       const subtitles = rawSubs
         .filter(t => t && t.src && t.language)
         .map(t => ({
@@ -2779,7 +2791,7 @@
             <!-- Video Stage -->
             <div class="fx-video-wrap" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#000;">
               <video id="flicx-video" class="fx-video" playsinline webkit-playsinline="true" preload="auto"${posterUrl ? ` poster="${escapeAttr(posterUrl)}"` : ''} crossorigin="anonymous" x-webkit-airplay="allow" style="width:100%;height:100%;object-fit:contain;background:#000;display:block;position:relative;z-index:1;"></video>
-              <iframe id="flicx-embed-frame" class="atv-embed-frame" title="${escapeAttr(cleanTitle)}" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" referrerpolicy="origin" style="display:none;position:absolute;inset:0;width:100%;height:100%;border:0;background:#000;z-index:2;"></iframe>
+              <iframe id="flicx-embed-frame" class="atv-embed-frame" title="${escapeAttr(cleanTitle)}" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen webkitallowfullscreen referrerpolicy="origin" style="display:none;position:absolute;inset:0;width:100%;height:100%;border:0;background:#000;z-index:2;"></iframe>
               <div id="atv-cast-banner" class="atv-cast-banner" aria-live="polite" aria-hidden="true">
                 <div class="atv-cast-banner-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="32" height="32"><path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><line x1="2" y1="20" x2="2.01" y2="20"/></svg>
@@ -4085,6 +4097,7 @@
             if (isDestroyed) return;
             bufferingEl.style.display = 'none';
             if (err && err.name === 'NotAllowedError') {
+              clearTimeout(streamLoadTimer);
               showPausedCenterPlay('Tap Play to start');
             } else if (fromUserGesture) {
               try {
@@ -4116,7 +4129,13 @@
 
       function fallbackToNextServer(reason) {
         if (isDestroyed) return false;
-        const nextIdx = servers.findIndex((_, idx) => !triedServerIndices.has(idx));
+        const nextIdx = servers.findIndex((s, idx) => {
+          if (triedServerIndices.has(idx)) return false;
+          if (isAppleMobile && s && (s.kind === 'mkv' || /\.mkv(?:[?#]|$)/i.test(String(s.src || '')))) {
+            return false;
+          }
+          return true;
+        });
         if (nextIdx === -1) {
           bufferingEl.style.display = 'none';
           showPausedCenterPlay(reason || 'Stream unavailable — try another server');
@@ -4219,10 +4238,7 @@
             videoEl.setAttribute('crossorigin', 'anonymous');
           }
 
-          let started = false;
-          const onReady = () => {
-            if (isDestroyed || token !== activeStreamToken || started) return;
-            started = true;
+          const applyAudioTracks = () => {
             if (videoEl.audioTracks && videoEl.audioTracks.length > 1) {
               try {
                 const trackArr = Array.from(videoEl.audioTracks).map(t => ({
@@ -4239,12 +4255,30 @@
                 }
               } catch {}
             }
+          };
+
+          let started = false;
+          const onMetadata = () => {
+            if (isDestroyed || token !== activeStreamToken) return;
+            applyAudioTracks();
+            // On iOS Safari, loadedmetadata can fire before video frames decode (or on audio-only/unsupported codec).
+            // Kick play once so autoplay/gesture state resolves, but keep stall timer armed until canplay confirms frames.
+            if (videoEl.readyState >= 2 && !started) {
+              onReady();
+            } else {
+              attemptPlay(false);
+            }
+          };
+          const onReady = () => {
+            if (isDestroyed || token !== activeStreamToken || started) return;
+            started = true;
+            applyAudioTracks();
             clearTimeout(streamLoadTimer);
             bufferingEl.style.display = 'none';
             attemptPlay(false);
           };
 
-          nativeMetadataHandler = onReady;
+          nativeMetadataHandler = onMetadata;
           nativeCanPlayHandler = onReady;
           nativeErrorHandler = () => {
             if (isDestroyed || token !== activeStreamToken) return;
@@ -4265,8 +4299,21 @@
           videoEl.load();
         }
 
-        if (source.kind === 'mp4' || source.kind === 'mkv') {
-          attachNativeHls(Boolean(source.noCors));
+        const isMkvStream = source.kind === 'mkv' || /\.mkv(?:[?#]|$)/i.test(String(streamUrl || ''));
+        if (isMkvStream && isAppleMobile) {
+          clearTimeout(streamLoadTimer);
+          fallbackToNextServer('MKV not supported on iOS — switching…');
+          return;
+        }
+
+        if (source.kind === 'mp4' || isMkvStream) {
+          attachNativeHls(isAppleMobile || Boolean(source.noCors));
+          return;
+        }
+
+        // Prefer Apple's native AVFoundation HLS player on iOS/iPadOS instead of hls.js/ManagedMediaSource.
+        if (isAppleMobile && canPlayNativeHls) {
+          attachNativeHls(true);
           return;
         }
 
@@ -5921,7 +5968,7 @@
       modal.innerHTML = `
         <div class="kaira-trailer-box">
           <button type="button" id="close-trailer-modal" class="kaira-trailer-close" aria-label="Close trailer">&times;</button>
-          <iframe id="trailer-iframe" class="kaira-trailer-iframe" title="Trailer" allow="autoplay; fullscreen; encrypted-media; picture-in-picture"></iframe>
+          <iframe id="trailer-iframe" class="kaira-trailer-iframe" title="Trailer" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen webkitallowfullscreen></iframe>
         </div>
       `;
       document.body.appendChild(modal);
@@ -5948,7 +5995,7 @@
     const iframe = modal.querySelector('#trailer-iframe');
     const muteParam = (typeof settingsState !== 'undefined' && settingsState.trailerSound === false) ? '&mute=1' : '';
     iframe.title = title ? `Trailer: ${title}` : 'Trailer';
-    iframe.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(trailerId)}?autoplay=1&rel=0${muteParam}`;
+    iframe.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(trailerId)}?autoplay=1&playsinline=1&rel=0${muteParam}`;
     modal.style.display = 'flex';
     modal.setAttribute('aria-hidden', 'false');
     void modal.offsetHeight;
@@ -12023,7 +12070,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        padding: 1.5rem;
+        padding: max(1rem, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px)) max(1rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px));
         opacity: 0;
         pointer-events: none;
         transition: opacity 0.2s cubic-bezier(0.4, 0, 1, 1);
@@ -12713,6 +12760,74 @@
       main .rail:nth-of-type(n+2) {
         content-visibility: auto;
         contain-intrinsic-size: auto 320px;
+      }
+
+      /* Prevent iOS Safari horizontal rubber-band overflow & WebKit ambient layer glitches */
+      html {
+        overflow-x: clip;
+        max-width: 100%;
+        -webkit-text-size-adjust: 100%;
+      }
+      @media (max-width: 767px) {
+        .ambient {
+          overflow: hidden !important;
+          max-width: 100% !important;
+          inset-inline: 0 !important;
+          contain: paint;
+          image-rendering: auto !important;
+          -webkit-mask-image: var(--fade-spill-base, linear-gradient(to bottom, #000 0%, #000 68%, transparent 100%)) !important;
+          mask-image: var(--fade-spill-base, linear-gradient(to bottom, #000 0%, #000 68%, transparent 100%)) !important;
+          -webkit-mask-composite: source-over !important;
+          mask-composite: add !important;
+        }
+        .ambient-layer,
+        .ambient-plain,
+        .ambient-boot {
+          width: 100% !important;
+          max-width: 100% !important;
+          height: 100% !important;
+          top: 0 !important;
+          left: 0 !important;
+          image-rendering: auto !important;
+        }
+        .hero-stage {
+          overflow: hidden !important;
+        }
+        .hero-copy .facts {
+          flex-wrap: wrap !important;
+          max-width: 100% !important;
+          width: auto !important;
+          row-gap: 0.45rem !important;
+        }
+        .movie-facts {
+          min-width: 0;
+          overflow-wrap: anywhere;
+        }
+        .movie-facts > div {
+          min-width: 0;
+        }
+        main > .page {
+          padding-bottom: calc(var(--tabbar-space, 4.75rem) + env(safe-area-inset-bottom, 0px) + 1.25rem) !important;
+        }
+        /* Keep a subtle top scrim behind mobile header chrome when scrolled so text never clashes */
+        .site-header:before,
+        .site-header[data-scrolled]:before {
+          opacity: 1 !important;
+          background: linear-gradient(
+            to bottom,
+            rgba(8, 10, 14, 0.88) 0%,
+            rgba(8, 10, 14, 0.62) 48%,
+            rgba(8, 10, 14, 0.2) 80%,
+            rgba(8, 10, 14, 0) 100%
+          ) !important;
+          inset: 0 0 -1.75rem 0 !important;
+        }
+        button.to-top {
+          width: 2.25rem !important;
+          height: 2.25rem !important;
+          right: 0.625rem !important;
+          bottom: calc(var(--tabbar-space, 4.75rem) + env(safe-area-inset-bottom, 0px) + 0.5rem) !important;
+        }
       }
 
       /* --- Atlantic-inspired Desktop Sidebar (transparent on collapse, frosted glass on expand, >= 1024px) --- */
@@ -13457,6 +13572,23 @@
     return '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="currentColor" viewBox="0 0 256 256" class="size-[1.625rem]"><path d="M239.18,97.26A16.38,16.38,0,0,0,224.92,86l-59-4.76L143.14,26.15a16.36,16.36,0,0,0-30.27,0L90.11,81.23,31.08,86a16.46,16.46,0,0,0-9.37,28.86l45,38.83L53,211.75a16.38,16.38,0,0,0,24.5,17.82L128,198.49l50.53,31.08A16.4,16.4,0,0,0,203,211.75l-13.76-58.07,45-38.83A16.43,16.43,0,0,0,239.18,97.26Zm-15.34,5.47-48.7,42a8,8,0,0,0-2.56,7.91l14.88,62.8a.37.37,0,0,1-.17.48c-.18.14-.23.11-.38,0l-54.72-33.65a8,8,0,0,0-8.38,0L69.09,215.94c-.15.09-.19.12-.38,0a.37.37,0,0,1-.17-.48l14.88-62.8a8,8,0,0,0-2.56-7.91l-48.7-42c-.12-.1-.23-.19-.13-.5s.18-.27.33-.29l63.92-5.16A8,8,0,0,0,103,91.86l24.62-59.61c.08-.17.11-.25.35-.25s.27.08.35.25L153,91.86a8,8,0,0,0,6.75,4.92l63.92,5.16c.15,0,.24,0,.33.29S224,102.63,223.84,102.73Z"></path></svg>';
   }
 
+  function formatDetailRuntime(raw) {
+    if (raw == null) return '';
+    const str = String(raw).trim();
+    if (!str) return '';
+    const numMatch = str.match(/^(\d+)\s*(?:m|min|mins|minutes?)?$/i);
+    if (numMatch) {
+      const mins = Number(numMatch[1]);
+      if (Number.isFinite(mins) && mins > 0) {
+        const h = Math.floor(mins / 60);
+        const m = mins % 60;
+        if (h === 0) return `${m}m`;
+        return m === 0 ? `${h}h` : `${h}h ${m}m`;
+      }
+    }
+    return str;
+  }
+
   function renderDynFactsItemsHtml(meta) {
     const items = [];
     if (meta.rating) {
@@ -13466,7 +13598,10 @@
       items.push(`<li class="fact"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="currentColor" viewBox="0 0 256 256" class="fact-icon"><path d="M208,28H188V24a12,12,0,0,0-24,0v4H92V24a12,12,0,0,0-24,0v4H48A20,20,0,0,0,28,48V208a20,20,0,0,0,20,20H208a20,20,0,0,0,20-20V48A20,20,0,0,0,208,28ZM68,52a12,12,0,0,0,24,0h72a12,12,0,0,0,24,0h16V76H52V52ZM52,204V100H204V204Z"></path></svg>${escapeHtml(meta.year)}</li>`);
     }
     if (meta.runtime) {
-      items.push(`<li class="fact"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="currentColor" viewBox="0 0 256 256" class="fact-icon"><path d="M128,20A108,108,0,1,0,236,128,108.12,108.12,0,0,0,128,20Zm0,192a84,84,0,1,1,84-84A84.09,84.09,0,0,1,128,212Zm68-84a12,12,0,0,1-12,12H128a12,12,0,0,1-12-12V72a12,12,0,0,1,24,0v44h44A12,12,0,0,1,196,128Z"></path></svg>${escapeHtml(meta.runtime)}</li>`);
+      const formattedRt = formatDetailRuntime(meta.runtime);
+      if (formattedRt) {
+        items.push(`<li class="fact"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="currentColor" viewBox="0 0 256 256" class="fact-icon"><path d="M128,20A108,108,0,1,0,236,128,108.12,108.12,0,0,0,128,20Zm0,192a84,84,0,1,1,84-84A84.09,84.09,0,0,1,128,212Zm68-84a12,12,0,0,1-12,12H128a12,12,0,0,1-12-12V72a12,12,0,0,1,24,0v44h44A12,12,0,0,1,196,128Z"></path></svg>${escapeHtml(formattedRt)}</li>`);
+      }
     }
     const genres = Array.isArray(meta.genres) ? meta.genres.filter(Boolean).slice(0, 3) : [];
     if (genres.length) {
@@ -13796,7 +13931,8 @@
         blocks.push(`<div><dt class="eyebrow text-fg-faint">Released</dt><dd class="mt-2.5 text-[1.0625rem] leading-[1.45] text-fg-muted">${escapeHtml(finalYear)}</dd></div>`);
       }
       if (finalRuntime) {
-        blocks.push(`<div><dt class="eyebrow text-fg-faint">Running time</dt><dd class="mt-2.5 text-[1.0625rem] leading-[1.45] text-fg-muted">${escapeHtml(finalRuntime)}</dd></div>`);
+        const rtText = formatDetailRuntime(finalRuntime);
+        if (rtText) blocks.push(`<div><dt class="eyebrow text-fg-faint">Running time</dt><dd class="mt-2.5 text-[1.0625rem] leading-[1.45] text-fg-muted">${escapeHtml(rtText)}</dd></div>`);
       }
       if (finalGenres.length) {
         const gLinks = finalGenres.map(g => {
@@ -13864,7 +14000,7 @@
               <a class="card episode" data-rail-focus="true" aria-label="Episode ${ep.episode}: ${escapeAttr(ep.title)}" href="${withBasePath(`/watch/${encodeURIComponent(slug)}/s${ep.season}e${ep.episode}`)}">
                 <span class="card-art card-still">
                   <span class="card-pic">
-                    ${ep.thumbnail ? `<img data-fade="true" src="${escapeHtml(ep.thumbnail)}" alt="" width="780" height="439" loading="lazy" decoding="async" draggable="false" referrerpolicy="no-referrer"/>` : ''}
+                    ${ep.thumbnail ? `<img data-fade="true" src="${escapeAttr(ep.thumbnail)}"${backdropUrl && ep.thumbnail !== backdropUrl ? ` data-fallback-src="${escapeAttr(backdropUrl)}"` : ''} alt="" width="780" height="439" loading="lazy" decoding="async" draggable="false" referrerpolicy="no-referrer"/>` : ''}
                   </span>
                 </span>
                 <span class="episode-text">
