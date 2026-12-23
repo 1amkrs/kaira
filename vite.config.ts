@@ -405,12 +405,22 @@ function createKairaMiddleware(rootDir: string) {
         const streamRes = await fetch(`https://s.fli.cx${reqUrl}`, {
           headers: {
             'User-Agent': BROWSER_UA,
+            Origin: 'https://fli.cx',
             Referer: 'https://fli.cx/',
           },
         });
         res.statusCode = streamRes.status;
-        res.setHeader('Content-Type', streamRes.headers.get('content-type') || 'application/x-mpegurl');
+        const contentType = streamRes.headers.get('content-type') || 'application/x-mpegurl';
+        res.setHeader('Content-Type', contentType);
         res.setHeader('Access-Control-Allow-Origin', '*');
+        if (streamRes.ok && (reqUrl.split('?')[0].endsWith('.m3u8') || contentType.toLowerCase().includes('mpegurl'))) {
+          const text = await streamRes.text();
+          const rewritten = text
+            .replace(/https?:\/\/s\.fli\.cx\/s\//gi, '/api/s/')
+            .replace(/(URI=")\/f\//gi, '$1https://s.fli.cx/f/')
+            .replace(/^\/f\//gm, 'https://s.fli.cx/f/');
+          return res.end(rewritten);
+        }
         const data = Buffer.from(await streamRes.arrayBuffer());
         return res.end(data);
       } catch (e: any) {

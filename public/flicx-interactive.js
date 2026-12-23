@@ -867,7 +867,7 @@
       const timer = ctrl ? setTimeout(() => ctrl.abort(), 2400) : null;
       const signal = ctrl ? ctrl.signal : undefined;
       try {
-        const res = await fetch(masterUrl, { method: 'GET', signal });
+        const res = await fetch(masterUrl, { method: 'GET', referrerPolicy: 'no-referrer', signal });
         if (res.status === 404 || res.status === 410 || res.status === 403 || res.status >= 500) {
           if (timer) clearTimeout(timer);
           return { srv, alive: false, verifiedLive: false };
@@ -892,7 +892,7 @@
             return { srv, alive: false, verifiedLive: false };
           }
           variantUrl = withCorsFlagIfCdn(pickedVariant);
-          const varRes = await fetch(variantUrl, { method: 'GET', signal });
+          const varRes = await fetch(variantUrl, { method: 'GET', referrerPolicy: 'no-referrer', signal });
           if (!varRes.ok) {
             if (timer) clearTimeout(timer);
             return { srv, alive: false, verifiedLive: false };
@@ -908,6 +908,7 @@
         if (segUrl) {
           const segRes = await fetch(withCorsFlagIfCdn(segUrl), {
             method: 'GET',
+            referrerPolicy: 'no-referrer',
             headers: { Range: 'bytes=0-63' },
             signal
           });
@@ -2372,6 +2373,8 @@
     if (document.body) {
       document.body.classList.remove('kaira-watching');
     }
+    const injectedRef = document.querySelector('meta[data-kaira-watch-ref]');
+    if (injectedRef) injectedRef.remove();
     if (typeof activePlayerCleanup === 'function') {
       try { activePlayerCleanup(); } catch {}
       activePlayerCleanup = null;
@@ -2440,6 +2443,13 @@
     ensureHlsLoaded();
     if (document.body) {
       document.body.classList.add('kaira-watching');
+    }
+    if (document.head && !document.querySelector('meta[name="referrer"]')) {
+      const refMeta = document.createElement('meta');
+      refMeta.name = 'referrer';
+      refMeta.content = 'no-referrer';
+      refMeta.setAttribute('data-kaira-watch-ref', '1');
+      document.head.appendChild(refMeta);
     }
     // Ensure homepage chrome is hidden even on direct reloads / static-host rewrites to /watch/*
     document.querySelectorAll('.site-header, header, nav.tab-bar, footer, main').forEach((el) => {
@@ -2790,7 +2800,7 @@
 
             <!-- Video Stage -->
             <div class="fx-video-wrap" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#000;">
-              <video id="flicx-video" class="fx-video" playsinline webkit-playsinline="true" preload="auto"${posterUrl ? ` poster="${escapeAttr(posterUrl)}"` : ''} crossorigin="anonymous" x-webkit-airplay="allow" style="width:100%;height:100%;object-fit:contain;background:#000;display:block;position:relative;z-index:1;"></video>
+              <video id="flicx-video" class="fx-video" playsinline webkit-playsinline="true" preload="auto"${posterUrl ? ` poster="${escapeAttr(posterUrl)}"` : ''} crossorigin="anonymous" referrerpolicy="no-referrer" x-webkit-airplay="allow" style="width:100%;height:100%;object-fit:contain;background:#000;display:block;position:relative;z-index:1;"></video>
               <iframe id="flicx-embed-frame" class="atv-embed-frame" title="${escapeAttr(cleanTitle)}" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen webkitallowfullscreen referrerpolicy="origin" style="display:none;position:absolute;inset:0;width:100%;height:100%;border:0;background:#000;z-index:2;"></iframe>
               <div id="atv-cast-banner" class="atv-cast-banner" aria-live="polite" aria-hidden="true">
                 <div class="atv-cast-banner-icon" aria-hidden="true">
@@ -2880,7 +2890,7 @@
                   <a class="atv-top-circle" href="${escapeAttr(backUrl)}" aria-label="Back" title="Back">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><polyline points="15 18 9 12 15 6"/></svg>
                   </a>
-                  <div class="atv-embed-title-pill" aria-hidden="true">
+                  <div class="atv-embed-title-pill" aria-hidden="true" style="min-width:0;">
                     <span class="atv-embed-title-main">${escapeHtml(cleanTitle)}</span>
                     ${(isShow || isAnimeRoute) ? `<span class="atv-embed-title-sub">${escapeHtml(isShow ? `S${seasonNum} · E${episodeNum}` : `Ep ${episodeNum}`)}</span>` : (yearStr ? `<span class="atv-embed-title-sub">${escapeHtml(yearStr)}</span>` : '')}
                   </div>
@@ -12008,6 +12018,20 @@
       }
       .fx-player.atv-mode-embed .atv-embed-title-pill {
         display: inline-flex;
+      }
+      @media (max-width: 640px) {
+        .fx-player.atv-mode-embed .atv-embed-title-pill,
+        .atv-embed-title-pill {
+          display: none !important;
+        }
+        .fx-player.atv-mode-embed .fx-top {
+          padding: 0.75rem 0.75rem 1.5rem !important;
+        }
+        .fx-player .fx-top-start,
+        .fx-player .fx-top-end {
+          gap: 0.45rem !important;
+          min-width: 0;
+        }
       }
       .atv-embed-title-main {
         color: #f5f5f7;

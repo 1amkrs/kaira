@@ -288,8 +288,23 @@ export function prepareServedHtml(html: string, routePath = '/'): string {
 
   const normalizedPath = `/${String(routePath || '/').replace(/^\/+/, '').toLowerCase()}`;
   const isWatchPage = normalizedPath === '/watch' || normalizedPath.startsWith('/watch/');
+  const detailMatch = normalizedPath.match(/^\/(movie|tv)\/([^/]+)\/?$/);
+  if (detailMatch && /<title>(?:Flicx|Kaira):\s*a home for films<\/title>/i.test(out)) {
+    const meta = extractTitleMetadataFromHtml(out, detailMatch[2], detailMatch[1] === 'tv' ? 'show' : 'movie');
+    if (meta.title) {
+      const safeTitle = meta.title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const yearSuffix = meta.year ? ` (${meta.year})` : '';
+      out = out.replace(
+        /<title>(?:Flicx|Kaira):\s*a home for films<\/title>/i,
+        `<title>Watch ${safeTitle}${yearSuffix} Online Free · Kaira</title>`
+      );
+    }
+  }
   if (isWatchPage) {
     out = out.replace(/<script[^>]*src="https:\/\/pagead2\.googlesyndication\.com\/pagead\/js\/adsbygoogle\.js[^"]*"[^>]*><\/script>/gi, '');
+    if (!/<meta[^>]*name=["']referrer["']/i.test(out)) {
+      out = out.replace('</head>', '<meta name="referrer" content="no-referrer"/></head>');
+    }
   } else if (!out.includes('pagead2.googlesyndication.com/pagead/js/adsbygoogle.js')) {
     const client = (process.env.VITE_ADSENSE_CLIENT || '').trim() || 'ca-pub-9047551447187712';
     out = out.replace(
