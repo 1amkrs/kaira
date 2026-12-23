@@ -657,10 +657,10 @@
 
     const kindHint = preferredKind === 'show' || preferredKind === 'tv' ? 'show' : (preferredKind === 'movie' ? 'movie' : '');
     const host = typeof window !== 'undefined' && window.location ? String(window.location.hostname || '').toLowerCase() : '';
-    const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1';
+    const isGitHubPages = /\.github\.io$/i.test(host);
 
-    // 1. On localhost Vite dev server, /api/title resolves instantaneously from local disk/cache
-    if (isLocalHost) {
+    // 1. On live app servers (localhost, *.run.app, custom proxy hosts), /api/title resolves authoritatively
+    if (!isGitHubPages) {
       try {
         const apiPath = `/api/title?slug=${encodeURIComponent(cleanSlug)}${kindHint ? `&kind=${encodeURIComponent(kindHint)}` : ''}`;
         const apiResult = await fetchApiJsonWithMeta(apiPath);
@@ -749,16 +749,25 @@
         let bestScore = -1;
         const normQuery = queryTitle.toLowerCase();
         for (const group of results) {
-          for (const m of group.metas) {
+          for (let idx = 0; idx < group.metas.length; idx++) {
+            const m = group.metas[idx];
             const id = m.imdb_id || m.id;
             if (!id || !/^tt\d+$/i.test(id)) continue;
             const name = String(m.name || '').trim();
             const mYear = String(m.releaseInfo || m.year || '').match(/\d{4}/)?.[0] || '';
+            const mYearNum = mYear ? Number(mYear) : NaN;
+            const targetYearNum = targetYear ? Number(targetYear) : NaN;
             let score = 0;
             if (name.toLowerCase() === normQuery) score += 100;
             else if (name.toLowerCase().includes(normQuery)) score += 45;
-            if (targetYear && mYear === targetYear) score += 60;
+            if (Number.isFinite(targetYearNum) && Number.isFinite(mYearNum)) {
+              const diff = Math.abs(mYearNum - targetYearNum);
+              if (diff === 0) score += 60;
+              else if (diff === 1) score += 52;
+            }
             if (group.type === catalogTypes[0]) score += 10;
+            // Favor Cinemeta's earlier (more popular) matches when festival vs theatrical years differ by 1
+            score += Math.max(0, 12 - idx * 2);
             if (score > bestScore) {
               bestScore = score;
               best = { meta: m, type: group.type };
@@ -795,12 +804,15 @@
       return null;
     };
 
-    const resolved = await raceNonNull([
+    // Prefer authoritative catalog / detail HTML matches before fuzzy Cinemeta search
+    const authoritative = await raceNonNull([
       resolveFromCatalog(),
-      resolveFromDetailHtml(),
-      resolveFromCinemeta()
+      resolveFromDetailHtml()
     ]);
-    return resolved ? setCachedTitleMeta(cleanSlug, resolved) : null;
+    if (authoritative) return setCachedTitleMeta(cleanSlug, authoritative);
+
+    const fallback = await resolveFromCinemeta();
+    return fallback ? setCachedTitleMeta(cleanSlug, fallback) : null;
   }
 
   function withCorsFlagIfCdn(rawUrl) {
@@ -13765,8 +13777,9 @@
       meta = await resolveTitleMeta(slug, isShowHint ? 'show' : 'movie');
     } catch {}
 
-    // Enrich with full Cinemeta /meta endpoint (gives full background, logo, cast, director, runtime, awards & TV episodes)
-    const resolvedImdbId = meta?.imdbId || meta?.id || hint?.imdbId || '';
+    // Enrich with full Cinemeta /meta endpoint (prefer explicit clicked card IMDb ID over fuzzy match)
+    const hintImdbId = hint?.imdbId && /^tt\d+$/i.test(hint.imdbId) ? hint.imdbId : '';
+    const resolvedImdbId = hintImdbId || meta?.imdbId || meta?.id || '';
     const resolvedIsShow = meta?.kind === 'show' || isShowHint;
     if (resolvedImdbId && /^tt\d+$/i.test(resolvedImdbId)) {
       try {
@@ -14553,8 +14566,8 @@
       const dynRoute = parseDynamicRoute(targetPath);
       const isTargetWatch = normalizeRoutePath(targetPath).startsWith('/watch/');
       const host = String(window.location.hostname || '').toLowerCase();
-      const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1';
-      const skipStaticHtmlFetch = isTargetWatch || Boolean(!isLocalHost && dynRoute && (dynRoute.type === 'detail' || dynRoute.type === 'anime'));
+      const isGitHubPages = /\.github\.io$/i.test(host);
+      const skipStaticHtmlFetch = isTargetWatch || Boolean(isGitHubPages && dynRoute && (dynRoute.type === 'detail' || dynRoute.type === 'anime'));
       let newDoc = null;
       let hydrateDynamic = null;
 
@@ -16040,9 +16053,9 @@
         const norm = normalizeRoutePath(url.pathname);
         if (norm.startsWith('/watch/')) return;
         const host = String(window.location.hostname || '').toLowerCase();
-        const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1';
+        const isGitHubPages = /\.github\.io$/i.test(host);
         const dyn = parseDynamicRoute(norm);
-        if (!isLocalHost && dyn && (dyn.type === 'detail' || dyn.type === 'anime')) return;
+        if (isGitHubPages && dyn && (dyn.type === 'detail' || dyn.type === 'anime')) return;
         const path = url.pathname + url.search;
         if (!pageCache.has(path)) {
           fetchPageHtml(path).catch(() => {});
