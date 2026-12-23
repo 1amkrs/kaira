@@ -599,19 +599,80 @@
     return cleanYear ? `${base}-${cleanYear}` : base;
   }
 
+  function resolveSearchItemSlug(imdbId, name, year) {
+    const cleanId = String(imdbId || '').trim();
+    const hasCuratedLookup = typeof findCuratedHeroMeta === 'function';
+    if (cleanId && hasCuratedLookup) {
+      const byId = findCuratedHeroMeta('', cleanId);
+      if (byId && byId.slug) return byId.slug;
+    }
+    const baseSlug = makeSlugFromTitleYear(name, year);
+    if (baseSlug) {
+      if (hasCuratedLookup && cleanId) {
+        const bySlug = findCuratedHeroMeta(baseSlug, '');
+        if (bySlug && bySlug.id && bySlug.id.toLowerCase() !== cleanId.toLowerCase()) {
+          return cleanId;
+        }
+      }
+      return baseSlug;
+    }
+    return cleanId;
+  }
+
   const titleMetaMemCache = new Map();
+  const TITLE_META_CACHE_PREFIX = 'kaira:title-meta:v2:';
+
+  function buildMetaFromCuratedHero(curated, cleanSlug) {
+    if (!curated || !curated.id) return null;
+    return {
+      slug: curated.slug || cleanSlug,
+      id: curated.id,
+      imdbId: curated.id,
+      title: curated.title || formatSlugToTitle(cleanSlug),
+      year: curated.year ? String(curated.year) : ((cleanSlug.match(/-(\d{4})$/) || [])[1] || ''),
+      kind: curated.kind === 'show' ? 'show' : 'movie',
+      poster: `https://s.fli.cx/a/poster/large/${encodeURIComponent(curated.id)}/img`,
+      still: curated.still || `https://s.fli.cx/a/background/large/${encodeURIComponent(curated.id)}/img`,
+      logo: curated.logo || `https://s.fli.cx/a/logo/large/${encodeURIComponent(curated.id)}/img`,
+      runtime: curated.runtime || '',
+      description: curated.overview || '',
+      rating: curated.rating ? String(curated.rating) : '',
+      genres: Array.isArray(curated.genres) ? curated.genres : [],
+      trailerId: null,
+      trailers: []
+    };
+  }
+
+  function isValidCachedTitleMetaForSlug(slug, parsed) {
+    if (!parsed || !(parsed.imdbId || parsed.id)) return false;
+    if (typeof findCuratedHeroMeta === 'function') {
+      const curated = findCuratedHeroMeta(slug, '');
+      if (curated && curated.id) {
+        const cachedId = String(parsed.imdbId || parsed.id || '').toLowerCase();
+        if (cachedId && cachedId !== curated.id.toLowerCase()) return false;
+      }
+    }
+    return true;
+  }
 
   function getCachedTitleMeta(slug) {
     if (!slug) return null;
-    if (titleMetaMemCache.has(slug)) return titleMetaMemCache.get(slug);
+    if (titleMetaMemCache.has(slug)) {
+      const mem = titleMetaMemCache.get(slug);
+      if (isValidCachedTitleMetaForSlug(slug, mem)) return mem;
+      titleMetaMemCache.delete(slug);
+    }
     try {
-      const raw = sessionStorage.getItem(`kaira:title-meta:${slug}`);
+      // Drop legacy unversioned cache entries so previously misresolved titles self-heal immediately
+      sessionStorage.removeItem(`kaira:title-meta:${slug}`);
+      const raw = sessionStorage.getItem(`${TITLE_META_CACHE_PREFIX}${slug}`);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && (parsed.imdbId || parsed.id)) {
+        if (isValidCachedTitleMetaForSlug(slug, parsed)) {
           titleMetaMemCache.set(slug, parsed);
           return parsed;
         }
+        sessionStorage.removeItem(`${TITLE_META_CACHE_PREFIX}${slug}`);
       }
     } catch {}
     return null;
@@ -619,9 +680,11 @@
 
   function setCachedTitleMeta(slug, data) {
     if (!slug || !data || !(data.imdbId || data.id)) return data;
+    if (!isValidCachedTitleMetaForSlug(slug, data)) return data;
     titleMetaMemCache.set(slug, data);
     try {
-      sessionStorage.setItem(`kaira:title-meta:${slug}`, JSON.stringify(data));
+      sessionStorage.removeItem(`kaira:title-meta:${slug}`);
+      sessionStorage.setItem(`${TITLE_META_CACHE_PREFIX}${slug}`, JSON.stringify(data));
     } catch {}
     return data;
   }
@@ -745,8 +808,7 @@
           )
         );
 
-        let best = null;
-        let bestScore = -1;
+        const scored = [];
         const normQuery = queryTitle.toLowerCase();
         for (const group of results) {
           for (let idx = 0; idx < group.metas.length; idx++) {
@@ -754,26 +816,61 @@
             const id = m.imdb_id || m.id;
             if (!id || !/^tt\d+$/i.test(id)) continue;
             const name = String(m.name || '').trim();
+            const isExactName = name.toLowerCase() === normQuery;
             const mYear = String(m.releaseInfo || m.year || '').match(/\d{4}/)?.[0] || '';
             const mYearNum = mYear ? Number(mYear) : NaN;
             const targetYearNum = targetYear ? Number(targetYear) : NaN;
+            const yearDiff = Number.isFinite(targetYearNum) && Number.isFinite(mYearNum) ? Math.abs(mYearNum - targetYearNum) : null;
             let score = 0;
-            if (name.toLowerCase() === normQuery) score += 100;
+            if (isExactName) score += 100;
             else if (name.toLowerCase().includes(normQuery)) score += 45;
-            if (Number.isFinite(targetYearNum) && Number.isFinite(mYearNum)) {
-              const diff = Math.abs(mYearNum - targetYearNum);
-              if (diff === 0) score += 60;
-              else if (diff === 1) score += 52;
-            }
+            if (yearDiff === 0) score += 60;
+            else if (yearDiff === 1) score += 52;
             if (group.type === catalogTypes[0]) score += 10;
             // Favor Cinemeta's earlier (more popular) matches when festival vs theatrical years differ by 1
             score += Math.max(0, 12 - idx * 2);
-            if (score > bestScore) {
-              bestScore = score;
-              best = { meta: m, type: group.type };
-            }
+            scored.push({ meta: m, type: group.type, id, isExactName, yearDiff, score, idx });
           }
         }
+        scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+
+        // When multiple exact-title candidates compete within ±1 year (e.g. a feature vs an obscure short film),
+        // enrich top contenders via /meta and rank by real popularity, artwork presence, and feature runtime.
+        const contenders = scored.filter(c => c.isExactName && (c.yearDiff === null || c.yearDiff <= 1) && c.type === catalogTypes[0]).slice(0, 6);
+        let best = scored[0] || null;
+        if (contenders.length > 1) {
+          const enriched = await Promise.all(
+            contenders.map(async (c) => {
+              try {
+                const mr = await fetch(`https://v3-cinemeta.strem.io/meta/${c.type}/${encodeURIComponent(c.id)}.json`);
+                const md = mr.ok ? await mr.json().catch(() => null) : null;
+                if (md && md.meta) {
+                  const full = md.meta;
+                  const popMovie = Number(full.popularities?.moviedb) || 0;
+                  const popTrakt = Number(full.popularities?.trakt) || 0;
+                  const popStremio = Number(full.popularities?.stremio || full.popularity) || 0;
+                  const popBoost = Math.min(80, Math.log1p(Math.max(0, popMovie + popTrakt * 0.5 + popStremio * 10)) * 14);
+                  const artworkBoost = (full.background ? 20 : 0) + (full.poster ? 12 : 0);
+                  const rtMatch = String(full.runtime || '').match(/(\d+)/);
+                  const rtMins = rtMatch ? Number(rtMatch[1]) : 0;
+                  let runtimeAdjust = 0;
+                  if (c.type === 'movie' && rtMins > 0) {
+                    if (rtMins >= 60) runtimeAdjust = 22;
+                    else if (rtMins < 45) runtimeAdjust = -25;
+                  }
+                  const fullYear = String(full.releaseInfo || full.year || '').match(/\d{4}/)?.[0] || '';
+                  const fullYearDiff = Number.isFinite(Number(targetYear)) && fullYear ? Math.abs(Number(fullYear) - Number(targetYear)) : c.yearDiff;
+                  const finalYearBonus = fullYearDiff === 0 ? 12 : (fullYearDiff === 1 ? 6 : 0);
+                  return { ...c, meta: full, enrichedScore: c.score + popBoost + artworkBoost + runtimeAdjust + finalYearBonus };
+                }
+              } catch {}
+              return { ...c, enrichedScore: c.score };
+            })
+          );
+          enriched.sort((a, b) => b.enrichedScore - a.enrichedScore);
+          if (enriched[0]) best = enriched[0];
+        }
+
         if (best) {
           const m = best.meta;
           const imdbId = m.imdb_id || m.id;
@@ -804,12 +901,17 @@
       return null;
     };
 
-    // Prefer authoritative catalog / detail HTML matches before fuzzy Cinemeta search
+    // Prefer authoritative catalog / detail HTML matches before curated hero metadata or fuzzy Cinemeta search
     const authoritative = await raceNonNull([
       resolveFromCatalog(),
       resolveFromDetailHtml()
     ]);
     if (authoritative) return setCachedTitleMeta(cleanSlug, authoritative);
+
+    if (typeof findCuratedHeroMeta === 'function') {
+      const curatedMeta = buildMetaFromCuratedHero(findCuratedHeroMeta(cleanSlug, ''), cleanSlug);
+      if (curatedMeta) return setCachedTitleMeta(cleanSlug, curatedMeta);
+    }
 
     const fallback = await resolveFromCinemeta();
     return fallback ? setCachedTitleMeta(cleanSlug, fallback) : null;
@@ -8589,7 +8691,7 @@
           const cmData = cmRes && cmRes.ok ? await cmRes.json().catch(() => null) : null;
           return (Array.isArray(cmData?.metas) ? cmData.metas : []).slice(0, 18).map(m => ({
             id: m.imdb_id || m.id,
-            slug: makeSlugFromTitleYear(m.name, m.releaseInfo || m.year),
+            slug: resolveSearchItemSlug(m.imdb_id || m.id, m.name, m.releaseInfo || m.year),
             title: m.name,
             year: String(m.releaseInfo || m.year || '').slice(0, 4),
             kind: isTv ? 'show' : 'movie',
@@ -9802,7 +9904,7 @@
               const year = String(m.releaseInfo || m.year || '').match(/\d{4}/)?.[0] || '';
               return {
                 id,
-                slug: makeSlugFromTitleYear(m.name, year) || id,
+                slug: resolveSearchItemSlug(id, m.name, year) || id,
                 title: m.name || 'Untitled',
                 year,
                 kind,
@@ -13777,9 +13879,11 @@
       meta = await resolveTitleMeta(slug, isShowHint ? 'show' : 'movie');
     } catch {}
 
-    // Enrich with full Cinemeta /meta endpoint (prefer explicit clicked card IMDb ID over fuzzy match)
+    // Enrich with full Cinemeta /meta endpoint (prefer curated hero match for canonical slugs, then explicit card IMDb ID)
+    const curatedForSlug = !/^tt\d+$/i.test(slug) && typeof findCuratedHeroMeta === 'function' ? findCuratedHeroMeta(slug, '') : null;
+    const curatedImdbId = curatedForSlug?.id && /^tt\d+$/i.test(curatedForSlug.id) ? curatedForSlug.id : '';
     const hintImdbId = hint?.imdbId && /^tt\d+$/i.test(hint.imdbId) ? hint.imdbId : '';
-    const resolvedImdbId = hintImdbId || meta?.imdbId || meta?.id || '';
+    const resolvedImdbId = curatedImdbId || hintImdbId || meta?.imdbId || meta?.id || '';
     const resolvedIsShow = meta?.kind === 'show' || isShowHint;
     if (resolvedImdbId && /^tt\d+$/i.test(resolvedImdbId)) {
       try {
@@ -14445,7 +14549,7 @@
           ];
           items = combined.map(m => ({
             id: m.imdb_id || m.id,
-            slug: makeSlugFromTitleYear(m.name, m.releaseInfo || m.year),
+            slug: resolveSearchItemSlug(m.imdb_id || m.id, m.name, m.releaseInfo || m.year),
             title: m.name,
             year: String(m.releaseInfo || m.year || '').slice(0, 4),
             kind: m._kind,
@@ -14476,7 +14580,7 @@
           ];
           items = combined.map(m => ({
             id: m.imdb_id || m.id,
-            slug: makeSlugFromTitleYear(m.name, m.releaseInfo || m.year),
+            slug: resolveSearchItemSlug(m.imdb_id || m.id, m.name, m.releaseInfo || m.year),
             title: m.name,
             year: String(m.releaseInfo || m.year || '').slice(0, 4),
             kind: m._kind,
